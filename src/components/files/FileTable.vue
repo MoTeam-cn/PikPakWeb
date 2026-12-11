@@ -107,7 +107,7 @@ function moreOptions(file: PikPakFile): DropdownOption[] {
       { label: '复制到…', key: 'copy' },
       { label: '移动到…', key: 'move' },
       { type: 'divider', key: 'd1' },
-      { label: '移入回收站', key: 'trash' },
+      { label: '删除', key: 'trash' },
     ];
   }
   return [
@@ -118,7 +118,7 @@ function moreOptions(file: PikPakFile): DropdownOption[] {
     { label: '复制到…', key: 'copy' },
     { label: '移动到…', key: 'move' },
     { type: 'divider', key: 'd2' },
-    { label: '移入回收站', key: 'trash' },
+    { label: '删除', key: 'trash' },
   ];
 }
 
@@ -235,7 +235,7 @@ const ctxOptions = computed<DropdownOption[]>(() => {
     { label: '复制到…', key: 'copy' },
     { label: '移动到…', key: 'move' },
     { type: 'divider', key: 'd2' },
-    { label: '移入回收站', key: 'trash' },
+    { label: '删除', key: 'trash' },
   ] as DropdownOption[];
 });
 

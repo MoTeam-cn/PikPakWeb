@@ -304,20 +304,22 @@ function isCurrentCrumb(index: number) {
       <div v-if="hasSelection" class="sel-bar">
         <span class="sel-count">已选 <span class="num">{{ files.selected.length }}</span> 项</span>
         <span class="sel-divider" />
-        <n-button size="small" text :disabled="!oneSelected" @click="openSelected">打开</n-button>
-        <n-button size="small" text @click="downloadSelected">下载</n-button>
-        <n-button size="small" text :disabled="!selectedFileItems.length" @click="exportSelected">导出秒传</n-button>
-        <n-button size="small" text :disabled="!oneSelected" @click="renameSelected">重命名</n-button>
-        <n-dropdown
-          :options="selectionMenu"
-          trigger="click"
-          @select="(key: string) => startCopyOrMove(key as 'copy' | 'move')"
-        >
-          <n-button size="small" text>复制 / 移动</n-button>
-        </n-dropdown>
-        <n-button size="small" text type="error" @click="confirmTrash(files.selectedItems)">移入回收站</n-button>
+        <div class="sel-actions">
+          <n-button class="sel-open" size="small" quaternary :disabled="!oneSelected" @click="openSelected">打开</n-button>
+          <n-button size="small" quaternary @click="downloadSelected">下载</n-button>
+          <n-button size="small" quaternary :disabled="!selectedFileItems.length" @click="exportSelected">导出秒传</n-button>
+          <n-button class="sel-rename" size="small" quaternary :disabled="!oneSelected" @click="renameSelected">重命名</n-button>
+          <n-dropdown
+            :options="selectionMenu"
+            trigger="click"
+            @select="(key: string) => startCopyOrMove(key as 'copy' | 'move')"
+          >
+            <n-button size="small" quaternary>复制 / 移动</n-button>
+          </n-dropdown>
+          <n-button size="small" quaternary type="error" @click="confirmTrash(files.selectedItems)">删除</n-button>
+        </div>
         <span class="sel-divider" />
-        <n-button size="small" text class="sel-close" @click="files.clearSelection()">取消</n-button>
+        <n-button size="small" quaternary class="sel-close" @click="files.clearSelection()">取消</n-button>
       </div>
     </transition>
   </div>
@@ -419,7 +421,9 @@ function isCurrentCrumb(index: number) {
   border-top: 1px solid var(--app-border-soft);
 }
 
-/* 底部选择条：和 claude-gateway 的 sticky-bar 同一路数 —— 半透明底 + 暖色细边 */
+/* 底部选择条：和 claude-gateway 的 sticky-bar 同一路数 —— 半透明底 + 暖色细边。
+ * 文字按钮用 quaternary 拿到原生高度与 hover 面，再补 8px 横向内边距，
+ * 不再用无内边距的 text 按钮挤在一起。 */
 .sel-bar {
   position: fixed;
   bottom: 20px;
@@ -428,8 +432,8 @@ function isCurrentCrumb(index: number) {
   z-index: 150;
   display: flex;
   align-items: center;
-  gap: 2px;
-  padding: 7px 10px;
+  gap: 5px;
+  padding: 5px 9px;
   border: 1px solid var(--app-border);
   border-radius: 12px;
   background: color-mix(in srgb, var(--app-surface) 94%, transparent);
@@ -441,16 +445,40 @@ function isCurrentCrumb(index: number) {
 }
 
 .sel-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--app-hover);
   color: var(--app-text-2);
   font-size: 12px;
-  margin-right: 2px;
+}
+
+.sel-actions {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.sel-bar :deep(.n-button) {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.sel-bar :deep(.n-button.n-button--quaternary-type:not(.n-button--disabled):hover) {
+  background: var(--app-hover);
 }
 
 .sel-divider {
   width: 1px;
-  height: 14px;
+  height: 16px;
   background: var(--app-border);
-  margin: 0 4px;
+  margin: 0 3px;
 }
 
 .sel-close {
@@ -602,12 +630,40 @@ function isCurrentCrumb(index: number) {
     padding: 0 10px;
   }
 
+  /* 窄屏选择条改成两行：第一行「已选 + 取消」，第二行动作均分。
+   * 触屏轻点行本身就是打开，所以「打开」在手机上冗余；重命名留在行内「更多」里。 */
   .sel-bar {
     bottom: 12px;
-    max-width: calc(100vw - 20px);
-    overflow-x: auto;
-    scrollbar-width: none;
-    padding: 6px 8px;
+    width: calc(100vw - 20px);
+    max-width: none;
+    flex-wrap: wrap;
+    gap: 5px 4px;
+    padding: 7px 8px;
+    overflow: visible;
+  }
+
+  .sel-count {
+    order: 1;
+  }
+
+  .sel-close {
+    order: 2;
+    margin-left: auto;
+  }
+
+  .sel-divider {
+    display: none;
+  }
+
+  .sel-actions {
+    order: 3;
+    flex: 1 0 100%;
+    justify-content: space-between;
+  }
+
+  .sel-open,
+  .sel-rename {
+    display: none;
   }
 }
 
