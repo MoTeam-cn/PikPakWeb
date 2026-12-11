@@ -68,6 +68,52 @@ const refreshDevice = await rpc('auth.refresh', { refresh_token: 'eyJhbGciOiJIUz
 const refreshDeviceBody = await refreshDevice.json();
 check('auth.refresh 失败时不再吐上游原文', refreshDeviceBody.error.code === 'E_REFRESH_REJECTED', refreshDeviceBody.error);
 
+// captcha_token 复用 + 9 号自动刷新（离线验证，假 fetch 计数，不受上游限流影响）
+{
+  let initCalls = 0;
+  let signinCalls = 0;
+  const fakeFetch = async (url, init = {}) => {
+    const target = String(url);
+    const json = (body, status = 200) =>
+      new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+    if (target.includes('/v1/shield/captcha/init')) {
+      initCalls++;
+      return json({ captcha_token: 'ck0.fake-' + initCalls, expires_in: 600 });
+    }
+    if (target.includes('/v1/auth/signin')) {
+      signinCalls++;
+      if (signinCalls === 1) return json({ error: 'captcha_invalid', error_code: 9, error_description: 'captcha token expired' }, 400);
+      return json({ error: 'invalid account or password', error_description: 'invalid account or password' }, 400);
+    }
+    if (target.includes('/v1/user/me')) return json({ sub: 'x', name: 'n' });
+    return json({}, 404);
+  };
+  const call = (action, params) =>
+    handlePikPakRequest(
+      new Request('https://edge.local/api/rpc', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ action, params }),
+      }),
+      { PIKPAK_FETCH: fakeFetch },
+    ).then((r) => r.json());
+
+  const first = await call('auth.login', { username: 'a@b.com', password: 'x' });
+  const initsAfterFirst = initCalls;
+  check('登录链路：signin 报 9 后自动重新 init 并重试', initCalls === 2 && signinCalls === 2, {
+    initCalls,
+    signinCalls,
+    code: first.error?.code,
+  });
+
+  const second = await call('auth.login', { username: 'a@b.com', password: 'x' });
+  check(
+    'captcha_token 复用：第二次登录不重发 init',
+    initCalls === initsAfterFirst && second.error?.code === 'E_BAD_CREDENTIALS',
+    { initCalls, code: second.error?.code },
+  );
+}
+
 // 真实上游：所有 drive 路由必须「路由存在 + 方法正确」——动词写错会退化成 501/400，
 // 这正是之前「清空回收站 501」「批量移动 400」的成因，逐条钉住
 const routeCases = [
@@ -110,6 +156,18 @@ check(
     diagBody.error.code === 'E_RATE_LIMITED',
   diagBody,
 );
+
+// captcha_token 复用：第二次触发校验流程时应该命中缓存（init 不再发），
+// 这是 alist RefreshCTokenCk 机制的核心收益 —— init 限流很紧，不能每次都打
+const reuseProbe = await rpc('system.diagnose', {});
+const reuseBody = await reuseProbe.json();
+if (reuseBody.ok) {
+  check(
+    'captcha 缓存命中（第二轮 init 未重发）',
+    reuseBody.data.captcha_from_cache === true || reuseBody.data.country_code === 'CN',
+    reuseBody.data,
+  );
+}
 
 // 真实上游：注册验证码链路（假参数，预期上游错误被翻译，而非本地异常）
 const signup = await rpc('auth.verification.send', { email: 'edge-probe@example.com' });

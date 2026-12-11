@@ -200,6 +200,21 @@ pikpak.kinh.cc 跑在境外服务器上，出口信誉好，所以它的访客�
 这些已经写进 `scripts/test-core.mjs` 的回归断言（8 条路由用例，假令牌打真上游，期望 401），
 以后再改错动词会立刻红。
 
+## 六点五、captcha_token 复用（对齐 alist 的 RefreshCTokenCk）
+
+init 接口限流很紧（error_code 10 = 409 aborted），不能每次登录都打。alist 的做法是把
+captcha_token 当长寿命凭证：拿到一枚就一直复用（所有请求都带 `X-Captcha-Token`），
+只在收到 `error_code 9`（验证码过期）时才重新 init。本实现完全对齐：
+
+1. 模块级缓存 `captchaCache`：init 只发生在「缓存为空 / 距过期不足 30 秒 / 上游报 9」；
+2. `drive()` 与 `user()` 两条通道统一附加缓存的 `X-Captcha-Token`；
+3. 任一通道收到 `error_code 9`：丢缓存 → 重新 init → 自动重试一次（`user` 通道靠
+   调用方传入的 `captchaAction` / `captchaMeta` 重放上下文）；
+4. `error_code 10`（操作频繁）不重试，直接抛 `E_RATE_LIMITED`——重试只会更糟。
+
+回归验证用的是假 fetch 计数（`scripts/test-core.mjs`），不受上游限流影响：
+「signin 报 9 → 自动重 init → 重试」与「第二次登录不重发 init」两条断言钉死了这个行为。
+
 ## 七、前端交互（按用户视角重做）
 
 第一版把「双击进入文件夹」当默认，实际用起来就是「点了没反应」。现在改成文件管理器的常规心智：

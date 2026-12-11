@@ -43,19 +43,56 @@ function requireToken(ctx) {
   return ctx.token;
 }
 
-function drive(cfg, options) {
-  return pikpakCall(cfg, Object.assign({ host: 'drive', deviceId: cfg.deviceId }, options));
+/**
+ * drive 调用统一通道：自动带缓存的 X-Captcha-Token（alist 同款）。
+ * 上游回 error_code 9（验证码过期）时丢弃缓存并重试一次。
+ */
+async function drive(cfg, options) {
+  const opts = Object.assign({ host: 'drive', deviceId: cfg.deviceId }, options);
+  if (cachedCaptchaUsable()) opts.captchaToken = captchaCache.token;
+  try {
+    return await pikpakCall(cfg, opts);
+  } catch (err) {
+    if (err instanceof PikPakError && err.upstream?.error_code === 9) {
+      invalidateCaptcha();
+      const captcha = await obtainCaptchaToken(cfg, 'POST:' + (opts.path || ''), {}, cfg.deviceId);
+      return pikpakCall(cfg, Object.assign({}, opts, { captchaToken: captcha.token }));
+    }
+    throw err;
+  }
 }
 
-function user(cfg, options) {
-  const opts = options || {};
-  return pikpakCall(
-    cfg,
-    Object.assign({ host: 'user', deviceId: cfg.deviceId }, opts, {
-      // 上游 user 系接口额外认 ?client_id=（alist / PikPakWeb 均如此）
-      query: Object.assign({ client_id: cfg.clientId }, opts.query || {}),
-    }),
-  );
+/**
+ * user 调用统一通道（signin / signup / verification / token 刷新）。
+ * 与 drive() 同样的 9 号错误处理：验证码过期 → 丢缓存 → 重新 init → 重试一次。
+ * 区别：重试的 init 需要 action / meta 上下文，由调用方通过 opts.captchaAction / opts.captchaMeta 提供；
+ * 没提供的（如 auth.token 刷新）不自动重试——刷新不校验 captcha。
+ */
+async function user(cfg, options) {
+  const opts = Object.assign({}, options);
+  if (!opts.captchaToken && cachedCaptchaUsable()) opts.captchaToken = captchaCache.token;
+  const call = (extra) =>
+    pikpakCall(
+      cfg,
+      Object.assign({ host: 'user', deviceId: cfg.deviceId }, opts, extra, {
+        query: Object.assign({ client_id: cfg.clientId }, (opts.query || {}), ((extra || {}).query || {})),
+      }),
+    );
+  try {
+    return await call();
+  } catch (err) {
+    if (
+      err instanceof PikPakError &&
+      err.upstream?.error_code === 9 &&
+      opts.captchaAction &&
+      !opts.captchaRetried
+    ) {
+      invalidateCaptcha();
+      const captcha = await obtainCaptchaToken(cfg, opts.captchaAction, opts.captchaMeta || {}, cfg.deviceId);
+      return call({ captchaToken: captcha.token, captchaRetried: true });
+    }
+    throw err;
+  }
 }
 
 /**
@@ -80,12 +117,41 @@ function resolveRedirectUri(cfg) {
   return 'xlaccsdk01://xbase.cloud/callback?state=harbor';
 }
 
+/**
+ * captcha_token 缓存（模块级）—— 对齐 alist 的 RefreshCTokenCk 机制：
+ *
+ * PikPak 的 captcha_token 是长寿命凭证（expires_in 600s，人工过验后的更久），
+ * 而 init 接口本身限流很紧（error_code 10 = 409 aborted，就是之前那个报错）。
+ * alist 的做法：拿到一枚就一直复用，所有请求都带 X-Captcha-Token，
+ * 只在收到 error_code 9（验证码过期/无效）时才重新 init。
+ *
+ * 这里同理：init 只发生在「缓存为空 / 已过期 / 上游报 9」时。
+ */
+const captchaCache = { token: '', expiresAt: 0 };
+
+/** 缓存里的 token 是否可用（留 30 秒余量） */
+function cachedCaptchaUsable() {
+  if (!captchaCache.token) return false;
+  if (captchaCache.expiresAt && Date.now() > captchaCache.expiresAt - 30_000) return false;
+  return true;
+}
+
+/** 上游报 9 时丢弃缓存，下次调用会重新 init */
+function invalidateCaptcha() {
+  captchaCache.token = '';
+  captchaCache.expiresAt = 0;
+}
+
 async function obtainCaptchaToken(cfg, action, meta, deviceId) {
+  if (cachedCaptchaUsable()) {
+    return { token: captchaCache.token, url: '', cached: true };
+  }
+
   const strict = cfg.authMode === 'strict';
   const redirectUri = resolveRedirectUri(cfg);
   const body = strict
     ? {
-        captcha_token: '',
+        captcha_token: captchaCache.token,
         client_id: cfg.clientId,
         device_id: deviceId || cfg.deviceId || '0',
         action,
@@ -99,7 +165,9 @@ async function obtainCaptchaToken(cfg, action, meta, deviceId) {
   if (!data.captcha_token) {
     throw new PikPakError('E_CAPTCHA', { status: STATUS.CAPTCHA_FAILED, httpStatus: 400, detail: data.url || null });
   }
-  return { token: data.captcha_token, url: data.url || '' };
+  captchaCache.token = data.captcha_token;
+  captchaCache.expiresAt = data.expires_in ? Date.now() + data.expires_in * 1000 : 0;
+  return { token: data.captcha_token, url: data.url || '', cached: false };
 }
 
 /* ------------------------------------------------------------------ */
@@ -142,6 +210,8 @@ export const ACTIONS = {
               path: '/v1/auth/signin',
               method: 'POST',
               captchaToken: captcha.token,
+              captchaAction: 'POST:/v1/auth/signin',
+              captchaMeta: buildCaptchaMeta(cfg.captchaMeta, 'signin', username),
               body: {
                 captcha_token: captcha.token,
                 client_id: cfg.clientId,
@@ -154,6 +224,8 @@ export const ACTIONS = {
               path: '/v1/auth/signin',
               method: 'POST',
               captchaToken: captcha.token,
+              captchaAction: 'POST:/v1/auth/signin',
+              captchaMeta: buildCaptchaMeta(cfg.captchaMeta, 'signin', username),
               body: { client_id: cfg.clientId, username, password },
             },
       );
@@ -318,6 +390,8 @@ export const ACTIONS = {
       captcha_meta: cfg.captchaMeta,
       captcha_redirect_uri: resolveRedirectUri(cfg),
       captcha_token: Boolean(captcha.token),
+      captcha_from_cache: Boolean(captcha.cached),
+      captcha_cache_expires_in: captchaCache.expiresAt ? Math.max(0, Math.round((captchaCache.expiresAt - Date.now()) / 1000)) : 0,
       human_captcha_required: Boolean(captcha.url),
       country_code: country,
       captcha_event: event,
