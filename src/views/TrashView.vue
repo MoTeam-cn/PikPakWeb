@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import { NButton, NIcon, NText, useDialog, useMessage } from 'naive-ui';
+import { NButton, NCard, NIcon, NText, useDialog, useMessage } from 'naive-ui';
 import { RefreshOutline, RefreshCircleOutline, TrashOutline } from '@vicons/ionicons5';
 import { api } from '@/api/client';
 import type { PikPakFile } from '@/api/types';
@@ -101,66 +101,96 @@ onMounted(() => void load());
 </script>
 
 <template>
-  <div class="trash-page">
-    <div class="page-bar">
-      <n-flex align="center" :size="8">
-        <n-button size="small" secondary :disabled="!hasSelection" @click="restore(selected)">
-          <template #icon><n-icon><refresh-circle-outline /></n-icon></template>
-          恢复所选
-        </n-button>
-        <n-button
-          size="small"
-          type="error"
-          secondary
-          :disabled="!hasSelection"
-          @click="confirmDelete(selected, '彻底删除', '将彻底删除选中的 ' + selected.length + ' 个项目，删除后无法恢复。')"
-        >
-          <template #icon><n-icon><trash-outline /></n-icon></template>
-          彻底删除
-        </n-button>
-        <n-button size="small" type="error" quaternary :disabled="!items.length" @click="confirmEmpty">清空回收站</n-button>
-      </n-flex>
-      <n-flex align="center" :size="8">
-        <n-text depth="3" class="hint">文件保留 30 天后自动清除</n-text>
-        <n-button quaternary circle size="small" :disabled="loading" aria-label="刷新" @click="load()">
-          <template #icon><n-icon :class="{ spin: loading }"><refresh-outline /></n-icon></template>
-        </n-button>
-      </n-flex>
+  <div class="page">
+    <div class="path-row">
+      <span class="page-title">回收站</span>
+      <n-text depth="3" class="hint">文件保留 30 天后自动清除</n-text>
+      <span class="grow" />
+      <n-button quaternary circle size="small" :disabled="loading" aria-label="刷新" @click="load()">
+        <template #icon><n-icon :class="{ spin: loading }"><refresh-outline /></n-icon></template>
+      </n-button>
     </div>
 
-    <n-text v-if="error" type="error" class="error-text">{{ error }}</n-text>
+    <n-card size="small" class="list-card" content-style="padding: 0">
+      <template #header>
+        <span>已删除</span><span class="card-count">{{ items.length }}</span>
+      </template>
+      <template #header-extra>
+        <div class="row header-actions">
+          <n-button size="small" secondary :disabled="!hasSelection" @click="restore(selected)">
+            <template #icon><n-icon :size="15"><refresh-circle-outline /></n-icon></template>
+            恢复所选
+          </n-button>
+          <n-button
+            size="small"
+            secondary
+            type="error"
+            :disabled="!hasSelection"
+            @click="confirmDelete(selected, '彻底删除', '将彻底删除选中的 ' + selected.length + ' 个项目，删除后无法恢复。')"
+          >
+            <template #icon><n-icon :size="15"><trash-outline /></n-icon></template>
+            彻底删除
+          </n-button>
+          <n-button size="small" quaternary type="error" :disabled="!items.length" @click="confirmEmpty">清空回收站</n-button>
+        </div>
+      </template>
 
-    <div class="surface">
+      <n-text v-if="error" depth="3" class="error-text">{{ error }}</n-text>
+
       <file-table
         mode="trash"
         :files="items"
         :selected="selected"
         :loading="loading"
         empty-text="回收站是空的"
-        @update:selected="selected = $event"
+        @update:selected="(ids: string[]) => (selected = ids)"
         @action="onAction"
       />
-      <div class="surface-foot">
-        <span>共 {{ items.length }} 项</span>
-        <n-button v-if="nextToken" size="small" quaternary :loading="loading" @click="load(nextToken)">加载更多</n-button>
+
+      <div class="table-foot">
+        <span>
+          共 <span class="num">{{ items.length }}</span> 项<template v-if="hasSelection">
+            · 已选 <span class="num">{{ selected.length }}</span> 项</template
+          >
+        </span>
+        <n-button v-if="nextToken" size="small" quaternary :disabled="loading" @click="load(nextToken)">加载更多</n-button>
       </div>
-    </div>
+    </n-card>
   </div>
 </template>
 
 <style scoped lang="scss">
-.trash-page {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.page-bar {
+.path-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
+  min-height: 30px;
   flex-wrap: wrap;
+}
+
+.page-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--app-text);
+}
+
+.hint {
+  font-size: 11.5px;
+}
+
+.list-card {
+  overflow: hidden;
+}
+
+.header-actions {
+  flex-wrap: nowrap;
+}
+
+.error-text {
+  display: block;
+  padding: 10px 14px;
+  font-size: 12.5px;
+  color: var(--app-error, #f87171);
 }
 
 .spin {
@@ -173,31 +203,9 @@ onMounted(() => void load());
   }
 }
 
-.hint {
-  font-size: 12px;
-}
-
-.error-text {
-  font-size: 13px;
-}
-
-.surface {
-  background: var(--app-surface);
-  border: 1px solid var(--app-border);
-  border-radius: 10px;
-  box-shadow: var(--app-shadow-sm);
-  overflow: hidden;
-}
-
-.surface-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  min-height: 42px;
-  padding: 0 14px;
-  border-top: 1px solid var(--app-border-soft);
-  font-size: 12px;
-  color: var(--app-text-3);
-  font-variant-numeric: tabular-nums;
+@media (max-width: 720px) {
+  .header-actions {
+    flex-wrap: wrap;
+  }
 }
 </style>

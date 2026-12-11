@@ -261,7 +261,7 @@ node -e "import('./edge-core/pikpak-core.js').then(async m => {
 | `pikpak-core.js` | 139 | 路由装配 + /api/stream 代理 + 健康检查 |
 
 前端同样拆分：视图只做布局与状态，业务在 `composables/`（useFeedback / useFileActions / useFileInteraction），
-表格渲染在 `components/files/FileTable.vue`；其余界面一律用 naive-ui 组件原生拼装（见第八节），不再维护自定义样式表。
+表格渲染在 `components/files/FileTable.vue`；样式集中在 `styles/theme.ts` 与 `styles/base.scss` / `styles/fonts.scss`（见第八节）。
 
 ### captcha_token 与 device_id 绑定
 
@@ -304,21 +304,23 @@ POST /api/rpc {"action":"auth.login","params":{"username":"<假邮箱>","passwor
 - 回收站每行直接给「恢复 / 删除」，不用先勾选再点顶部按钮
 - 人机校验改成应用内弹窗（iframe 内嵌校验页），过完校验自动回传 token 并自动重登
 
-## 八、UI 层：naive-ui 原生组件 + 一层克制的设计 token（2026-12-11 二次重做）
+## 八、UI 层：参照 claude-gateway 的中性密度（2026-12-11 第三次重做）
 
-第一版是手搓 div + `--pe-*` 变量 + 自建工具栏 / 网格，偏离 naive 规范；第二版走到另一头，只套 naive 默认主题，页面清一色「`n-card` + `n-data-table`」，观感公式化。现在定型为「原生组件 + 一层自有设计系统」：
+第一版是手搓 div + `--pe-*` 变量 + 自建工具栏 / 网格，偏离 naive 规范；第二版只套 naive 默认主题，页面清一色「`n-card` + `n-data-table`」，公式化且发灰。第三版按同目录 `claude-gateway` 的观感重做：去掉侧边栏，改成贴顶双行 header + 单列内容，颜色收到中性深灰，密度按 13px 正文、34px 表格行来压。
 
-- **主题交给 naive**：`src/styles/theme.ts` 导出 `themeOverrides(isDark)`，在 `App.vue` 的 `n-config-provider` 上同时挂 `:theme`（`darkTheme`）与 `:theme-overrides`；颜色、圆角、字号、行高、字重全部走 naive token（`common / Layout / Menu / Card / DataTable / Button / Input / Dropdown`），组件本身不改样式。
-- **自有 token 只做表面**：`base.scss` 暴露 `--app-bg / --app-surface / --app-border / --app-text(-2/-3) / --app-brand / --app-shadow-*`，浅色与深色分别取值（`html[data-theme='dark']`），只给少数非 naive 表面（表格外框、页脚、统计块、登录品牌栏）使用；字体栈统一 Inter + HarmonyOS Sans SC + PingFang SC。
-- **外壳**：`n-layout has-sider` 236 / 折叠 68；sider 顶部品牌块 + 分组 `n-menu`（文件 / 传输 / 账户），折叠时把 group 拍平成纯图标项（naive 折叠态仍会显示 group 标题，必须自己拍平），底部 `n-progress` 容量块折叠时隐藏。header 56px：`/files` 显示可点击 `n-breadcrumb`，其余路由显示标题；右侧 VIP `n-tag`、主题切换、用户 `n-dropdown`。
-- **页面构图按内容走，不再一页一卡**：
-  - 文件 / 回收站：无 `n-card` 的表格表面（1px 边框 + 圆角 10 + 轻阴影），「共 N 项」页脚在表面内部；
-  - 离线下载：上方输入区（标题 + 说明 + `n-input type="textarea"` + 链接计数与主按钮）+ 下方任务表面（`n-data-table` 行内状态 `n-tag`、`n-progress`、图标色块）；
-  - 账号：资料 hero + 三块统计（容量进度 / 会员到期 / 回收站占用）+ 两列面板 + 整行邀请面板，键值行用 `n-descriptions`；
-  - 设置：单个设置表面内用 `border-top` 分区，左 label 右控件，不再堆 `n-card`；
-  - 登录：46% 深色品牌侧栏（标题、说明、三条能力）+ 右侧 356px 表单列，`n-tabs` 切登录 / 注册三步。
-- **表格**：`FileTable.vue` 仍是 files / trash 的唯一实现（`mode` prop + 固定 emits）；图标色块、行内动作、右键菜单的样式都写在 `:deep()` 里——render 函数生成的 class 不带 scoped 的 `data-v`，直接写 scoped 规则不生效。
-- **交互**：选择浮条固定在内容区底部居中（随 sider 折叠偏移，`width: max-content` 否则被 `n-card` 的 `width:100%` 拉满）；行内动作只在悬停时显形；刷新按钮用自转图标而不是 `n-button :loading`（小圆钮上 loading 会撑出异常大的转圈）。
+- **参考对象**：`claude-gateway` 的关键不是配色表，而是取舍——深色中性底（body `#101014`、surface `#16181d`、分割线 `#252932`）、唯一强调色 `#4c8dff` 只出现在主按钮 / 当前导航 / 链接、数字与时间一律等宽、卡片只留 1px 边框和 10px 圆角，不用彩色图标底、统计大数字、渐变。
+- **主题交给 naive**：`src/styles/theme.ts` 导出 `themeOverrides(isDark)`，挂在 `App.vue` 的 `n-config-provider` 上（`darkTheme` + overrides）；`common` 定 11–15px 字号、30/34px 控件高、6/8px 圆角、语义色，`Card / DataTable / Menu / Button / Input / Dropdown` 只覆盖密度与圆角，组件默认外观基本不动。
+- **自有 token 只做表面**：`base.scss` 暴露 `--app-bg / --app-surface / --app-surface-muted / --app-border / --app-border-soft / --app-text(-2/-3) / --app-brand / --app-brand-soft / --app-hover / --font-mono`，`html[data-theme='dark']` 与浅色各一套；浅色不是「白底蓝调」，而是同一结构的中性灰（`#f7f7f8` / `#ffffff` / `#e4e5e9`）。全局 `box-sizing: border-box`。
+- **字体自托管**：`fonts.scss` 引入 Inter var（100–900）与 JetBrains Mono var，`font-display: swap`，文件放 `src/assets/fonts/` 由 webpack 按 `assets/[name].[hash:8][ext]` 输出；正文 13px/1.55，数字用 `.mono`（11.5px，tabular-nums）。
+- **外壳**：没有 sider。sticky header 两行——第一行品牌标（22px 描边方块 + 15px 名称 + 非官方 tag）/ 右侧容量（等宽数字 + tooltip）、VIP tag、主题切换、用户 `n-dropdown`；第二行水平 `n-menu`，激活项用 `box-shadow: inset 0 -2px 0` 画下划线（naive 的 `::after` 被 `content: none` 关掉了）。内容区 `max-width:1600px; margin:0 auto; padding:16px 20px`。路由切换不加过渡动画。
+- **页面构图**（`views/`）：
+  - 文件 / 回收站：`path-row`（面包屑或标题 + 右侧搜索/排序/刷新）→ 单张 `n-card` 装 `FileTable`（`content-style="padding: 0"`）→ 卡底 `table-foot` 显示「共 N 项 · 已选 M 项」；选中后底部浮出 `.sel-bar`。
+  - 离线下载：上方 composer（`n-input type="textarea"` 固定 3 行 + 链接计数 + 提交），下方任务卡（行内 `n-tag`、4px `n-progress` 线、等宽百分比）。
+  - 账号：左栏资料 `n-descriptions` + 邀请（单行「邀请码 · 已邀请 N 人 · 已获得 D 天」），右栏 340px 存储空间与兑换会员；小于 900px 单列。
+  - 设置：单卡内按 `border-top` 分区（外观 / 播放与下载 / 边缘接口 / 环境诊断 / 危险操作），左 label 112px 右控件，宽 880。
+  - 登录 / captcha-callback：居中卡片（392 / 460），无侧栏、无背景插画，只保留品牌行、tagline、`n-tabs` 和表单。
+- **表格**：`FileTable.vue` 是 files / trash 的唯一实现（`mode` prop + 固定 emits），行内动作 hover 才显形，右键菜单用 `n-dropdown trigger="manual"` 定在光标处；render 函数生成的 class 不带 scoped `data-v`，样式必须写在 `:deep()`。空状态不用 `n-empty` 插画，只留一行 12.5px 灰字。
+- **两个踩过的坑**：全局缺 `box-sizing` 会让 `max-width` 卡片实际更宽；`n-input type="textarea"` 的 `autosize` 在表格页会触发 Chrome 的 `ResizeObserver loop` 报错遮罩，改成固定 `:rows` + `resize: vertical`。
 
 ## 九、本期未移植（留给二期）
 

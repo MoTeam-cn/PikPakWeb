@@ -1,43 +1,18 @@
 <script setup lang="ts">
-import { computed, h, onBeforeUnmount, onMounted } from 'vue';
+import { computed, onBeforeUnmount, onMounted } from 'vue';
 import { RouterView, useRoute, useRouter } from 'vue-router';
-import {
-  NAvatar,
-  NBreadcrumb,
-  NBreadcrumbItem,
-  NButton,
-  NDropdown,
-  NFlex,
-  NIcon,
-  NLayout,
-  NLayoutContent,
-  NLayoutHeader,
-  NLayoutSider,
-  NMenu,
-  NProgress,
-  NTag,
-  NTooltip,
-  useMessage,
-  type DropdownOption,
-  type MenuOption,
-} from 'naive-ui';
-import {
-  CloudDownloadOutline,
-  CloudOutline,
-  FolderOpenOutline,
-  LogOutOutline,
-  MoonOutline,
-  PersonCircleOutline,
-  SettingsOutline,
-  SunnyOutline,
-  TrashOutline,
-} from '@vicons/ionicons5';
+import { NButton, NDropdown, NIcon, NMenu, NTag, NTooltip, useMessage, type DropdownOption, type MenuOption } from 'naive-ui';
+import { ChevronDownOutline, CloudOutline, MoonOutline, SunnyOutline } from '@vicons/ionicons5';
 import { onAuthExpired } from '@/api/client';
 import { useFilesStore } from '@/stores/files';
 import { useSessionStore } from '@/stores/session';
 import { useUiStore } from '@/stores/ui';
 import { formatBytes } from '@/utils/format';
 
+/**
+ * 外壳：两行吸顶 —— 上面一行品牌 / 容量 / 账号，下面一行横排导航。
+ * 内容区给满宽度、最大 1600 居中，滚动交给窗口（sticky 才能可靠置顶）。
+ */
 const session = useSessionStore();
 const ui = useUiStore();
 const files = useFilesStore();
@@ -45,64 +20,37 @@ const router = useRouter();
 const route = useRoute();
 const message = useMessage();
 
-const icon = (component: Parameters<typeof h>[0]) => () => h(NIcon, null, { default: () => h(component) });
-
-const menuGroups: MenuOption[] = [
-  {
-    type: 'group',
-    key: 'g-files',
-    label: '文件',
-    children: [
-      { label: '我的文件', key: 'files', icon: icon(FolderOpenOutline) },
-      { label: '回收站', key: 'trash', icon: icon(TrashOutline) },
-    ],
-  },
-  {
-    type: 'group',
-    key: 'g-transfer',
-    label: '传输',
-    children: [{ label: '离线下载', key: 'offline', icon: icon(CloudDownloadOutline) }],
-  },
-  {
-    type: 'group',
-    key: 'g-account',
-    label: '账户',
-    children: [
-      { label: '账号', key: 'account', icon: icon(PersonCircleOutline) },
-      { label: '设置', key: 'settings', icon: icon(SettingsOutline) },
-    ],
-  },
+const menuOptions: MenuOption[] = [
+  { label: '我的文件', key: 'files' },
+  { label: '回收站', key: 'trash' },
+  { label: '离线下载', key: 'offline' },
+  { label: '账号', key: 'account' },
+  { label: '设置', key: 'settings' },
 ];
-
-const menuOptions = computed<MenuOption[]>(() => {
-  if (!ui.collapsed) return menuGroups;
-  return menuGroups.flatMap((group) => (group.type === 'group' ? group.children ?? [] : [group]));
-});
 
 const activeKey = computed(() => (typeof route.name === 'string' ? route.name : 'files'));
 
 const userMenu: DropdownOption[] = [
   { label: '账号信息', key: 'account' },
+  { label: '设置', key: 'settings' },
   { type: 'divider', key: 'd1' },
   { label: '退出登录', key: 'logout' },
 ];
 
-const quotaPercent = computed(() => {
-  const quota = session.quota;
-  if (!quota) return 0;
-  const limit = Number(quota.limit);
-  if (!limit) return 0;
-  return Math.min(100, Math.round((Number(quota.usage) / limit) * 100));
-});
-
 const quotaText = computed(() => {
   const quota = session.quota;
-  if (!quota) return '容量读取中';
+  if (!quota) return '';
   return formatBytes(quota.usage) + ' / ' + formatBytes(quota.limit);
 });
 
+const vipExpiry = computed(() => {
+  const raw = session.vip?.expire;
+  if (!raw) return '';
+  return String(raw).slice(0, 10);
+});
+
 function onMenu(key: string) {
-  void router.push({ name: key });
+  if (key !== route.name) void router.push({ name: key });
 }
 
 function onUserMenu(key: string) {
@@ -130,262 +78,197 @@ onBeforeUnmount(offAuthExpired);
 </script>
 
 <template>
-  <n-layout has-sider position="absolute">
-    <n-layout-sider
-      bordered
-      collapse-mode="width"
-      :width="236"
-      :collapsed-width="68"
-      :collapsed="ui.collapsed"
-      show-trigger
-      :native-scrollbar="false"
-      @collapse="ui.collapsed = true"
-      @expand="ui.collapsed = false"
-    >
-      <div class="sider-inner">
-        <div class="brand">
-          <div class="brand-mark">
-            <n-icon :size="17"><cloud-outline /></n-icon>
-          </div>
-          <div v-if="!ui.collapsed" class="brand-text">
-            <span class="brand-name">PikPak</span>
-            <span class="brand-suffix">Edge</span>
-          </div>
-        </div>
+  <div class="app-shell">
+    <header class="app-header">
+      <div class="app-header-row">
+        <span class="brand-mark"><n-icon :size="14"><cloud-outline /></n-icon></span>
+        <strong class="brand-name">PikPak Edge</strong>
+        <span class="brand-tag mono">非官方</span>
 
+        <span class="grow" />
+
+        <n-tooltip v-if="quotaText" placement="bottom">
+          <template #trigger>
+            <span class="quota mono">{{ quotaText }}</span>
+          </template>
+          存储空间
+        </n-tooltip>
+
+        <n-tooltip v-if="session.isVip" placement="bottom">
+          <template #trigger>
+            <n-tag size="tiny" type="warning" :bordered="false">VIP</n-tag>
+          </template>
+          {{ vipExpiry ? '到期 ' + vipExpiry : '会员账号' }}
+        </n-tooltip>
+
+        <n-tooltip placement="bottom">
+          <template #trigger>
+            <n-button quaternary circle size="tiny" aria-label="切换主题" @click="ui.toggleTheme()">
+              <template #icon>
+                <n-icon :size="15"><component :is="ui.isDark ? SunnyOutline : MoonOutline" /></n-icon>
+              </template>
+            </n-button>
+          </template>
+          {{ ui.isDark ? '切换到浅色模式' : '切换到深色模式' }}
+        </n-tooltip>
+
+        <n-dropdown :options="userMenu" trigger="click" placement="bottom-end" @select="onUserMenu">
+          <button class="user-chip" type="button">
+            <span class="user-name">{{ session.displayName }}</span>
+            <n-icon :size="12" class="user-caret"><chevron-down-outline /></n-icon>
+          </button>
+        </n-dropdown>
+      </div>
+
+      <nav class="app-header-nav">
         <n-menu
-          class="nav"
+          mode="horizontal"
           :value="activeKey"
           :options="menuOptions"
-          :collapsed="ui.collapsed"
-          :collapsed-width="68"
-          :collapsed-icon-size="19"
+          :responsive="false"
           @update:value="onMenu"
         />
+      </nav>
+    </header>
 
-        <div v-if="!ui.collapsed" class="storage">
-          <div class="storage-head">
-            <span class="storage-label">存储空间</span>
-            <span class="storage-pct">{{ quotaPercent }}%</span>
-          </div>
-          <n-progress
-            type="line"
-            :percentage="quotaPercent"
-            :height="5"
-            :border-radius="3"
-            :show-indicator="false"
-          />
-          <span class="storage-text">{{ quotaText }}</span>
-        </div>
-      </div>
-    </n-layout-sider>
-
-    <n-layout class="main">
-      <n-layout-header bordered class="topbar">
-        <div class="topbar-title">
-          <n-breadcrumb v-if="route.name === 'files'" class="crumb">
-            <n-breadcrumb-item v-for="(crumb, index) in files.stack" :key="crumb.id || 'root'">
-              <span v-if="index === files.stack.length - 1" class="crumb-current">{{ crumb.name }}</span>
-              <a v-else class="crumb-link" @click="files.goto(index)">{{ crumb.name }}</a>
-            </n-breadcrumb-item>
-          </n-breadcrumb>
-          <span v-else class="page-title">{{ route.meta.title }}</span>
-        </div>
-
-        <n-flex align="center" :size="6">
-          <n-tag v-if="session.isVip" type="warning" size="small" :bordered="false" class="vip-tag">VIP</n-tag>
-          <n-tooltip trigger="hover" placement="bottom">
-            <template #trigger>
-              <n-button quaternary circle aria-label="切换主题" @click="ui.toggleTheme()">
-                <template #icon>
-                  <n-icon><component :is="ui.isDark ? SunnyOutline : MoonOutline" /></n-icon>
-                </template>
-              </n-button>
-            </template>
-            {{ ui.isDark ? '切换到浅色模式' : '切换到深色模式' }}
-          </n-tooltip>
-          <n-dropdown :options="userMenu" trigger="click" placement="bottom-end" @select="onUserMenu">
-            <button class="user-chip" type="button">
-              <n-avatar round :size="24" :src="session.avatar || undefined" class="user-avatar">
-                {{ session.displayName.slice(0, 1).toUpperCase() }}
-              </n-avatar>
-              <span class="user-name">{{ session.displayName }}</span>
-            </button>
-          </n-dropdown>
-        </n-flex>
-      </n-layout-header>
-
-      <n-layout-content class="content">
-        <router-view />
-      </n-layout-content>
-    </n-layout>
-  </n-layout>
+    <main class="app-main">
+      <router-view />
+    </main>
+  </div>
 </template>
 
 <style scoped lang="scss">
-.sider-inner {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
+.app-shell {
+  min-height: 100vh;
 }
 
-.brand {
+.app-header {
+  position: sticky;
+  top: 0;
+  z-index: 200;
+  background: color-mix(in srgb, var(--app-bg) 88%, transparent);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--app-border-soft);
+}
+
+.app-header-row {
   display: flex;
   align-items: center;
   gap: 10px;
-  height: 60px;
-  padding: 0 18px;
-  flex: none;
+  max-width: 1600px;
+  margin: 0 auto;
+  padding: 8px 16px;
+  min-width: 0;
 }
 
 .brand-mark {
   display: grid;
   place-items: center;
-  width: 27px;
-  height: 27px;
-  border-radius: 8px;
-  background: var(--app-brand);
-  color: #fff;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: 1px solid var(--app-brand);
+  color: var(--app-brand);
   flex: none;
-}
-
-.brand-text {
-  display: flex;
-  align-items: baseline;
-  gap: 5px;
-  min-width: 0;
 }
 
 .brand-name {
   font-size: 15px;
-  font-weight: 650;
-  letter-spacing: -0.01em;
-  color: var(--app-text);
-}
-
-.brand-suffix {
-  font-size: 11px;
-  font-weight: 500;
-  letter-spacing: 0.04em;
-  color: var(--app-text-3);
-}
-
-.nav {
-  flex: 1;
-  padding: 2px 10px;
-}
-
-.storage {
-  margin: 4px 10px 14px;
-  padding: 11px 12px 12px;
-  border: 1px solid var(--app-border-soft);
-  border-radius: 10px;
-  background: var(--app-surface-muted);
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-}
-
-.storage-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-}
-
-.storage-label {
-  font-size: 12px;
-  color: var(--app-text-2);
-}
-
-.storage-pct {
-  font-size: 12px;
   font-weight: 600;
-  color: var(--app-brand);
-  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.3px;
+  white-space: nowrap;
 }
 
-.storage-text {
-  font-size: 11px;
+.brand-tag {
   color: var(--app-text-3);
-  font-variant-numeric: tabular-nums;
+  font-size: 10.5px;
+  padding: 1px 5px;
+  border: 1px solid var(--app-border);
+  border-radius: 4px;
+  line-height: 1.5;
 }
 
-.topbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  height: 56px;
-  padding: 0 24px 0 24px;
-}
-
-.topbar-title {
-  min-width: 0;
-  display: flex;
-  align-items: center;
-}
-
-.page-title {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--app-text);
-  letter-spacing: -0.01em;
-}
-
-.crumb {
-  max-width: 52vw;
-  overflow: hidden;
-}
-
-.crumb-current {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--app-text);
-}
-
-.crumb-link {
-  font-size: 14px;
+.quota {
   color: var(--app-text-3);
-  cursor: pointer;
-  transition: color 0.15s ease;
-}
-
-.crumb-link:hover {
-  color: var(--app-brand);
-}
-
-.vip-tag {
-  margin-right: 2px;
+  font-size: 11.5px;
+  white-space: nowrap;
 }
 
 .user-chip {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
-  height: 34px;
-  padding: 0 8px 0 5px;
+  gap: 4px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
   border: 1px solid transparent;
-  border-radius: 9px;
   background: transparent;
+  color: var(--app-text-2);
+  font: inherit;
+  font-size: 12.5px;
   cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease;
 }
 
 .user-chip:hover {
   background: var(--app-hover);
-  border-color: var(--app-border-soft);
+  color: var(--app-text);
 }
 
-.user-name {
-  font-size: 13px;
-  color: var(--app-text-2);
-  max-width: 120px;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.user-caret {
+  color: var(--app-text-3);
+}
+
+.app-header-nav {
+  max-width: 1600px;
+  margin: 0 auto;
+  padding: 0 16px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.app-header-nav::-webkit-scrollbar {
+  display: none;
+}
+
+.app-header-nav :deep(.n-menu) {
+  flex-wrap: nowrap;
+}
+
+.app-header-nav :deep(.n-menu-item) {
+  flex: 0 0 auto;
+}
+
+.app-header-nav :deep(.n-menu-item-content-header) {
   white-space: nowrap;
 }
 
-.content {
-  padding: 20px 24px 24px;
+.app-header-nav :deep(.n-menu-item-content--selected) {
+  box-shadow: inset 0 -2px 0 var(--app-brand);
+}
+
+.app-main {
+  max-width: 1600px;
+  margin: 0 auto;
+  padding: 16px 20px;
+}
+
+@media (max-width: 720px) {
+  .app-header-row {
+    gap: 8px;
+    padding: 6px 12px;
+  }
+
+  .app-header-nav {
+    padding: 0 12px;
+  }
+
+  .brand-tag,
+  .quota {
+    display: none;
+  }
+
+  .app-main {
+    padding: 10px;
+  }
 }
 </style>

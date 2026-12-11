@@ -3,14 +3,16 @@ import { computed, onMounted, ref } from 'vue';
 import {
   NAlert,
   NButton,
+  NCard,
+  NIcon,
   NRadioButton,
   NRadioGroup,
   NSwitch,
   NTag,
-  NText,
   useDialog,
   useMessage,
 } from 'naive-ui';
+import { RefreshOutline } from '@vicons/ionicons5';
 import { api, health } from '@/api/client';
 import type { DiagnoseResult } from '@/api/types';
 import { useSessionStore } from '@/stores/session';
@@ -83,35 +85,38 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="settings-page">
-    <div class="settings-surface">
+  <div class="page settings-page">
+    <div class="path-row">
+      <span class="page-title">设置</span>
+      <span class="faint">界面偏好与边缘接口状态</span>
+    </div>
+
+    <n-card size="small" class="settings-card">
       <section class="section">
         <header class="section-head">
-          <h3 class="section-title">外观</h3>
-          <p class="section-desc">界面配色，偏好保存在本机</p>
+          <h3>外观</h3>
+          <span class="section-desc">主题偏好保存在本机</span>
         </header>
-        <div class="field">
-          <span class="field-label">主题</span>
-          <div class="field-control">
-            <n-radio-group :value="ui.theme" size="small" @update:value="setTheme">
-              <n-radio-button value="light">浅色</n-radio-button>
-              <n-radio-button value="dark">深色</n-radio-button>
-              <n-radio-button value="system">跟随系统</n-radio-button>
-            </n-radio-group>
-          </div>
+        <div class="setting-row">
+          <span class="row-label">主题</span>
+          <n-radio-group :value="ui.theme" size="small" @update:value="setTheme">
+            <n-radio-button value="light">浅色</n-radio-button>
+            <n-radio-button value="dark">深色</n-radio-button>
+            <n-radio-button value="system">跟随系统</n-radio-button>
+          </n-radio-group>
         </div>
       </section>
 
       <section class="section">
         <header class="section-head">
-          <h3 class="section-title">播放与下载</h3>
-          <p class="section-desc">决定媒体直链是否经过边缘节点</p>
+          <h3>播放与下载</h3>
+          <span class="section-desc">决定媒体直链是否经过边缘节点</span>
         </header>
-        <div class="field">
-          <span class="field-label">代理直链</span>
-          <div class="field-control">
+        <div class="setting-row">
+          <span class="row-label">代理直链</span>
+          <div class="row-value">
             <n-switch v-model:value="ui.proxyDownload" size="small" />
-            <span class="field-hint">
+            <span class="row-hint">
               开启后播放 / 下载经 /api/stream 转发，可绕开 CORS 与来源校验；关闭则直接使用上游直链。
             </span>
           </div>
@@ -120,88 +125,89 @@ onMounted(async () => {
 
       <section class="section">
         <header class="section-head">
-          <h3 class="section-title">边缘接口</h3>
-          <p class="section-desc">当前部署的健康状态与会话令牌</p>
+          <h3>边缘接口</h3>
+          <span class="section-desc">当前部署的健康状态与会话令牌</span>
         </header>
 
-        <div class="field">
-          <span class="field-label">服务状态</span>
-          <div class="field-control">
-            <n-tag v-if="healthInfo" type="success" size="small" :bordered="false">
+        <div class="setting-row">
+          <span class="row-label">服务状态</span>
+          <div class="row-value">
+            <n-tag v-if="healthInfo" type="success" size="tiny" :bordered="false">
               {{ healthInfo.service }} v{{ healthInfo.version }}
             </n-tag>
-            <n-tag v-else-if="healthError" type="error" size="small" :bordered="false">{{ healthError }}</n-tag>
-            <n-tag v-else size="small" :bordered="false">检测中</n-tag>
+            <n-tag v-else-if="healthError" type="error" size="tiny" :bordered="false">{{ healthError }}</n-tag>
+            <n-tag v-else size="tiny" :bordered="false">检测中</n-tag>
           </div>
         </div>
 
-        <div class="field">
-          <span class="field-label">直链代理</span>
-          <div class="field-control">
-            <n-tag :type="healthInfo?.proxy_download ? 'success' : 'warning'" size="small" :bordered="false">
+        <div class="setting-row">
+          <span class="row-label">直链代理</span>
+          <div class="row-value">
+            <n-tag :type="healthInfo?.proxy_download ? 'success' : 'warning'" size="tiny" :bordered="false">
               {{ healthInfo?.proxy_download ? '已启用' : '已停用' }}
             </n-tag>
           </div>
         </div>
 
-        <div class="field">
-          <span class="field-label">上游代理</span>
-          <div class="field-control">
-            <n-tag :type="healthInfo?.upstream_proxy ? 'success' : 'default'" size="small" :bordered="false">
+        <div class="setting-row">
+          <span class="row-label">上游代理</span>
+          <div class="row-value">
+            <n-tag :type="healthInfo?.upstream_proxy ? 'success' : 'default'" size="tiny" :bordered="false">
               {{ healthInfo?.upstream_proxy ? '已启用（PIKPAK_PROXY）' : '直连' }}
             </n-tag>
           </div>
         </div>
 
-        <div class="field">
-          <span class="field-label">访问令牌</span>
-          <div class="field-control">
+        <div class="setting-row">
+          <span class="row-label">访问令牌</span>
+          <div class="row-value">
             <span class="mono">{{ tokenPreview }}</span>
-            <span class="field-hint">到期 {{ expiry }}</span>
+            <span class="row-hint">到期 {{ expiry }}</span>
           </div>
         </div>
       </section>
 
       <section class="section">
         <header class="section-head">
-          <h3 class="section-title">环境诊断</h3>
-          <p class="section-desc">检查上游出口地区与登录请求形态</p>
-          <n-button size="small" secondary :loading="diagnosing" @click="runDiagnose">运行诊断</n-button>
+          <h3>环境诊断</h3>
+          <span class="section-desc">检查上游出口地区与登录请求形态</span>
+          <n-button size="tiny" quaternary :disabled="diagnosing" @click="runDiagnose">
+            <template #icon><n-icon :class="{ spin: diagnosing }"><refresh-outline /></n-icon></template>
+            运行诊断
+          </n-button>
         </header>
 
-        <div class="field">
-          <span class="field-label">上游出口地区</span>
-          <div class="field-control">
-            <n-tag v-if="diagnose" :type="diagnose.country_code === 'CN' ? 'error' : 'success'" size="small" :bordered="false">
+        <div class="setting-row">
+          <span class="row-label">上游出口地区</span>
+          <div class="row-value">
+            <n-tag v-if="diagnose" :type="diagnose.country_code === 'CN' ? 'error' : 'success'" size="tiny" :bordered="false">
               {{ diagnose.country_code || '未受限' }}
             </n-tag>
-            <n-text v-else depth="3" class="field-hint">未运行</n-text>
+            <span v-else class="row-hint">未运行</span>
           </div>
         </div>
 
-        <div class="field">
-          <span class="field-label">人工人机校验</span>
-          <div class="field-control">
-            <n-tag v-if="diagnose" :type="diagnose.human_captcha_required ? 'warning' : 'success'" size="small" :bordered="false">
+        <div class="setting-row">
+          <span class="row-label">人工人机校验</span>
+          <div class="row-value">
+            <n-tag v-if="diagnose" :type="diagnose.human_captcha_required ? 'warning' : 'success'" size="tiny" :bordered="false">
               {{ diagnose.human_captcha_required ? '上游要求人工过校验' : '不需要' }}
             </n-tag>
-            <n-text v-else depth="3" class="field-hint">—</n-text>
+            <span v-else class="row-hint">—</span>
           </div>
         </div>
 
-        <div class="field">
-          <span class="field-label">登录请求形态</span>
-          <div class="field-control">
-            <span v-if="diagnose" class="field-text">
+        <div class="setting-row">
+          <span class="row-label">登录请求形态</span>
+          <div class="row-value">
+            <span v-if="diagnose">
               {{ diagnose.auth_mode === 'strict' ? 'strict（alist 形态）' : 'legacy（PikPakWeb 原样）' }}
             </span>
-            <n-text v-else depth="3" class="field-hint">—</n-text>
+            <span v-else class="row-hint">—</span>
           </div>
         </div>
 
-        <n-alert v-if="diagnose" type="default" :bordered="false" class="diagnose-note">
-          {{ diagnose.note }}
-        </n-alert>
+        <n-alert v-if="diagnose" type="default" :bordered="false" class="diagnose-note">{{ diagnose.note }}</n-alert>
         <p v-else class="section-note">
           诊断只调用一次 captcha init，不涉及账号数据。PikPak 对部分地区的登录请求会直接返回
           invalid_grant: AccessProhibited，这种情况需要更换出口（部署到境外边缘节点或配置 PIKPAK_PROXY）。
@@ -210,131 +216,145 @@ onMounted(async () => {
 
       <section class="section section--danger">
         <header class="section-head">
-          <h3 class="section-title section-title--danger">危险操作</h3>
-          <p class="section-desc">清除本机保存的登录令牌与界面偏好，不影响 PikPak 账号数据</p>
+          <h3>危险操作</h3>
+          <span class="section-desc">清除本机保存的登录令牌与界面偏好，不影响 PikPak 账号数据</span>
         </header>
-        <div class="field">
-          <span class="field-label">本地数据</span>
-          <div class="field-control">
-            <n-button size="small" type="error" secondary @click="clearLocal">清除本地数据</n-button>
+        <div class="setting-row">
+          <span class="row-label">本地数据</span>
+          <div class="row-value">
+            <n-button size="tiny" type="error" quaternary @click="clearLocal">清除本地数据</n-button>
           </div>
         </div>
       </section>
-    </div>
+    </n-card>
   </div>
 </template>
 
 <style scoped lang="scss">
 .settings-page {
-  max-width: 800px;
+  max-width: 880px;
 }
 
-.settings-surface {
-  background: var(--app-surface);
-  border: 1px solid var(--app-border);
-  border-radius: 10px;
-  box-shadow: var(--app-shadow-sm);
-  padding: 4px 20px;
+.path-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 30px;
+}
+
+.page-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.faint {
+  font-size: 11.5px;
+}
+
+.settings-card :deep(.n-card-content) {
+  padding: 0;
 }
 
 .section {
-  padding: 18px 0 16px;
+  padding: 16px 18px;
+  border-top: 1px solid var(--app-border-soft);
+}
 
-  & + .section {
-    border-top: 1px solid var(--app-border-soft);
-  }
+.section:first-child {
+  border-top: none;
 }
 
 .section-head {
   display: flex;
   align-items: baseline;
   gap: 10px;
+  margin-bottom: 12px;
   flex-wrap: wrap;
-  margin-bottom: 6px;
 }
 
-.section-head > .n-button {
-  margin-left: auto;
-  align-self: center;
-}
-
-.section-title {
+.section-head h3 {
   margin: 0;
   font-size: 13px;
   font-weight: 600;
   color: var(--app-text);
 }
 
-.section-title--danger {
-  color: #e5484d;
-}
-
 .section-desc {
-  margin: 0;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--app-text-3);
 }
 
-.section-note {
-  margin: 8px 0 0;
-  font-size: 12px;
-  line-height: 1.8;
-  color: var(--app-text-3);
+.section-head :deep(.n-button) {
+  margin-left: auto;
 }
 
-.field {
+.setting-row {
   display: flex;
   align-items: flex-start;
   gap: 16px;
-  padding: 7px 0;
+  padding: 6px 0;
+  min-height: 30px;
 }
 
-.field-label {
-  width: 112px;
-  flex: none;
-  padding-top: 4px;
+.row-label {
+  flex: 0 0 112px;
   font-size: 12.5px;
-  color: var(--app-text-2);
+  color: var(--app-text-3);
+  line-height: 30px;
 }
 
-.field-control {
+.row-value {
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
-  min-height: 26px;
+  font-size: 12.5px;
+  line-height: 30px;
 }
 
-.field-text {
-  font-size: 13px;
-  color: var(--app-text);
-}
-
-.field-hint {
-  font-size: 12px;
-  color: var(--app-text-3);
+.row-hint {
+  font-size: 11.5px;
   line-height: 1.6;
-}
-
-.mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 12px;
-  color: var(--app-text-2);
+  color: var(--app-text-3);
 }
 
 .diagnose-note {
-  margin-top: 8px;
+  margin-top: 10px;
+  font-size: 12px;
+}
+
+.section-note {
+  margin: 10px 0 0;
+  font-size: 11.5px;
+  line-height: 1.7;
+  color: var(--app-text-3);
+}
+
+.spin {
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 @media (max-width: 720px) {
-  .field {
+  .setting-row {
     flex-direction: column;
     gap: 6px;
   }
 
-  .field-label {
-    width: auto;
-    padding-top: 0;
+  .row-label {
+    flex: none;
+    line-height: 1.6;
+  }
+
+  .row-value {
+    line-height: 1.6;
   }
 }
 </style>

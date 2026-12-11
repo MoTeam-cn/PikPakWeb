@@ -12,7 +12,7 @@ interface Prefs {
 }
 
 function readPrefs(): Prefs {
-  const fallback: Prefs = { theme: 'system', collapsed: false, proxyDownload: true };
+  const fallback: Prefs = { theme: 'dark', collapsed: false, proxyDownload: true };
   try {
     const raw = localStorage.getItem(PREFS_KEY);
     if (!raw) return fallback;

@@ -1,19 +1,15 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import {
-  NAvatar,
   NButton,
+  NCard,
   NDescriptions,
   NDescriptionsItem,
-  NFlex,
-  NForm,
-  NFormItem,
   NIcon,
   NInput,
   NProgress,
   NSkeleton,
   NTag,
-  NText,
   useMessage,
 } from 'naive-ui';
 import { RefreshOutline } from '@vicons/ionicons5';
@@ -44,20 +40,30 @@ const vipLabel = computed(() => {
   return vip.status === 'NON_VIP' || !vip.status ? '普通用户' : 'VIP 会员';
 });
 
-const inviteRows = computed(() => {
-  const data = session.invite;
-  if (!data) return [] as Array<{ label: string; value: string }>;
-  const labels: Record<string, string> = {
-    add_days: '已获得天数',
-    total_days: '累计邀请奖励',
-    invite_code: '邀请码',
-    code: '邀请码',
-    invited_count: '已邀请人数',
-  };
-  return Object.keys(labels)
-    .filter((key) => data[key] !== undefined && data[key] !== null)
-    .map((key) => ({ label: labels[key], value: String(data[key]) }));
+const vipExpiry = computed(() => {
+  const raw = session.vip?.expire || '';
+  return raw ? formatDate(new Date(raw).toISOString()) : '—';
 });
+
+const sessionExpiry = computed(() =>
+  session.session ? formatDate(new Date(session.session.expires_at).toISOString()) : '—',
+);
+
+const usageText = computed(() => {
+  const quota = session.quota;
+  if (!quota) return '—';
+  return formatBytes(quota.usage) + ' / ' + formatBytes(quota.limit);
+});
+
+const trashText = computed(() => {
+  const quota = session.quota;
+  if (!quota?.usage_in_trash) return '—';
+  return formatBytes(quota.usage_in_trash);
+});
+
+const inviteCode = computed(() => String(session.invite?.invite_code ?? session.invite?.code ?? ''));
+const inviteDays = computed(() => Number(session.invite?.add_days ?? session.invite?.total_days ?? 0));
+const inviteCount = computed(() => Number(session.invite?.invited_count ?? 0));
 
 async function refresh() {
   refreshing.value = true;
@@ -106,299 +112,184 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="account-page">
-    <section class="profile">
-      <n-avatar round :size="54" :src="session.avatar || undefined" class="profile-avatar">
-        {{ session.displayName.slice(0, 1).toUpperCase() }}
-      </n-avatar>
-      <div class="profile-main">
-        <div class="profile-name-row">
-          <span class="profile-name">{{ session.displayName }}</span>
-          <n-tag :type="session.isVip ? 'warning' : 'default'" :bordered="false" size="small">{{ vipLabel }}</n-tag>
-        </div>
-        <span class="profile-mail">{{ session.user?.email || session.user?.sub || 'PikPak 账号' }}</span>
-      </div>
-      <n-button quaternary size="small" :loading="refreshing" class="profile-refresh" @click="refresh">
-        <template #icon><n-icon><refresh-outline /></n-icon></template>
-        刷新账号信息
+  <div class="page">
+    <div class="path-row">
+      <span class="page-title">账号</span>
+      <span class="faint">资料、存储与会员状态</span>
+      <span class="grow" />
+      <n-button quaternary circle size="small" :disabled="refreshing" aria-label="刷新账号信息" @click="refresh">
+        <template #icon><n-icon :class="{ spin: refreshing }"><refresh-outline /></n-icon></template>
       </n-button>
-    </section>
-
-    <div class="stat-row">
-      <div class="stat">
-        <span class="stat-label">存储空间</span>
-        <div class="stat-value-row">
-          <span class="stat-value">{{ session.quota ? formatBytes(session.quota.usage) : '—' }}</span>
-          <span class="stat-sub">/ {{ session.quota ? formatBytes(session.quota.limit) : '—' }}</span>
-        </div>
-        <n-progress
-          v-if="session.quota"
-          type="line"
-          :percentage="quotaPercent"
-          :height="5"
-          :border-radius="3"
-          :show-indicator="false"
-          class="stat-bar"
-        />
-        <n-skeleton v-else text style="width: 100%" />
-        <span class="stat-foot">
-          {{ session.quota ? '剩余 ' + formatBytes(session.quota.free) + ' · 占用 ' + quotaPercent + '%' : '读取中' }}
-        </span>
-      </div>
-
-      <div class="stat">
-        <span class="stat-label">会员状态</span>
-        <div class="stat-value-row">
-          <span class="stat-value">{{ vipLabel }}</span>
-        </div>
-        <span class="stat-foot">
-          {{ session.vip?.expire ? '到期 ' + formatDate(session.vip.expire) : '未开通会员' }}
-        </span>
-      </div>
-
-      <div class="stat">
-        <span class="stat-label">回收站占用</span>
-        <div class="stat-value-row">
-          <span class="stat-value">{{ session.quota ? formatBytes(session.quota.usage_in_trash) : '—' }}</span>
-        </div>
-        <span class="stat-foot">文件保留 30 天后自动清除</span>
-      </div>
     </div>
 
-    <div class="panel-row">
-      <section class="panel">
-        <header class="panel-head">
-          <h3 class="panel-title">会员</h3>
-        </header>
-        <n-descriptions v-if="session.vip" :column="1" size="small" label-placement="left" :bordered="false" class="panel-rows">
-          <n-descriptions-item label="类型">{{ vipLabel }}</n-descriptions-item>
-          <n-descriptions-item label="到期时间">
-            {{ session.vip.expire ? formatDate(session.vip.expire) : '—' }}
-          </n-descriptions-item>
-        </n-descriptions>
-        <n-skeleton v-else text :repeat="2" />
+    <div class="account-grid">
+      <div class="stack">
+        <n-card size="small" title="资料">
+          <template #header-extra>
+            <n-tag :type="session.isVip ? 'warning' : 'default'" size="tiny" :bordered="false">{{ vipLabel }}</n-tag>
+          </template>
 
-        <div class="panel-form">
-          <n-form @submit.prevent="activate">
-            <n-form-item label="兑换会员码" :show-feedback="false">
-              <n-flex :size="8" :style="{ width: '100%' }">
-                <n-input v-model:value="code" placeholder="输入会员兑换码" @keyup.enter="activate" />
-                <n-button type="primary" secondary :loading="activating" @click="activate">兑换</n-button>
-              </n-flex>
-            </n-form-item>
-          </n-form>
-        </div>
-      </section>
+          <n-descriptions :column="2" label-placement="left" size="small" class="desc">
+            <n-descriptions-item label="昵称">{{ session.displayName }}</n-descriptions-item>
+            <n-descriptions-item label="邮箱">{{ session.user?.email || '—' }}</n-descriptions-item>
+            <n-descriptions-item label="账号等级">{{ session.user?.level || '—' }}</n-descriptions-item>
+            <n-descriptions-item label="会员到期">{{ session.isVip ? vipExpiry : '—' }}</n-descriptions-item>
+            <n-descriptions-item label="登录令牌" :span="2">
+              <span class="mono faint">{{ session.session?.access_token ? session.session.access_token.slice(0, 10) + '…' : '—' }}</span>
+              <span class="faint"> · 到期 {{ sessionExpiry }}</span>
+            </n-descriptions-item>
+          </n-descriptions>
+        </n-card>
 
-      <section class="panel">
-        <header class="panel-head">
-          <h3 class="panel-title">会话</h3>
-        </header>
-        <n-descriptions :column="1" size="small" label-placement="left" :bordered="false" class="panel-rows">
-          <n-descriptions-item label="登录方式">邮箱 / 密码</n-descriptions-item>
-          <n-descriptions-item label="令牌到期">
-            {{ session.session ? formatDate(new Date(session.session.expires_at).toISOString()) : '—' }}
-          </n-descriptions-item>
-          <n-descriptions-item label="刷新令牌">
-            {{ session.session?.refresh_token ? '已持有，自动续期' : '缺失' }}
-          </n-descriptions-item>
-        </n-descriptions>
-        <p class="panel-note">令牌只保存在本机 localStorage，边缘函数不落库。</p>
-      </section>
+        <n-card size="small" title="邀请">
+          <template #header-extra>
+            <n-button size="tiny" quaternary :disabled="inviteLoading" @click="loadInvite">
+              {{ inviteLoaded ? '刷新' : '读取邀请信息' }}
+            </n-button>
+          </template>
+
+          <n-skeleton v-if="inviteLoading && !inviteLoaded" text :repeat="1" />
+          <p v-else-if="inviteLoaded && session.invite" class="invite-line">
+            <span>邀请码 <span class="mono invite-code">{{ inviteCode || '—' }}</span></span>
+            <span class="sep">·</span>
+            <span>已邀请 <span class="mono">{{ inviteCount }}</span> 人</span>
+            <span class="sep">·</span>
+            <span>已获得 <span class="mono">{{ inviteDays }}</span> 天</span>
+          </p>
+          <p v-else class="empty-hint">邀请码与奖励数据按需读取，不占用页面首屏请求。</p>
+        </n-card>
+      </div>
+
+      <div class="stack">
+        <n-card size="small" title="存储空间">
+          <template #header-extra>
+            <span class="mono faint">{{ quotaPercent }}%</span>
+          </template>
+
+          <div class="quota-line">
+            <span class="mono usage">{{ usageText }}</span>
+          </div>
+          <n-progress
+            type="line"
+            :percentage="quotaPercent"
+            :height="6"
+            :border-radius="3"
+            :show-indicator="false"
+            class="quota-bar"
+          />
+          <div class="quota-meta">
+            <span>回收站占用 <span class="mono">{{ trashText }}</span></span>
+            <span>剩余 <span class="mono">{{ session.quota ? formatBytes(Number(session.quota.limit) - Number(session.quota.usage)) : '—' }}</span></span>
+          </div>
+        </n-card>
+
+        <n-card size="small" title="兑换会员">
+          <div class="redeem">
+            <n-input v-model:value="code" placeholder="输入兑换码" size="small" @keyup.enter="activate" />
+            <n-button size="small" type="primary" :loading="activating" @click="activate">兑换</n-button>
+          </div>
+          <p class="empty-hint">兑换成功后会员状态会立即刷新。</p>
+        </n-card>
+      </div>
     </div>
-
-    <section class="panel">
-      <header class="panel-head">
-        <h3 class="panel-title">邀请奖励</h3>
-        <n-button size="small" quaternary :loading="inviteLoading" @click="loadInvite">读取邀请数据</n-button>
-      </header>
-      <n-descriptions v-if="inviteRows.length" :column="3" size="small" label-placement="top" :bordered="false" class="panel-rows">
-        <n-descriptions-item v-for="row in inviteRows" :key="row.label" :label="row.label">
-          {{ row.value }}
-        </n-descriptions-item>
-      </n-descriptions>
-      <n-text v-else depth="3" class="panel-empty">
-        {{ inviteLoaded ? '当前账号没有可读取的邀请数据' : '点击「读取邀请数据」从 PikPak 拉取邀请活动信息' }}
-      </n-text>
-    </section>
   </div>
 </template>
 
 <style scoped lang="scss">
-.account-page {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  max-width: 1080px;
-}
-
-.profile {
+.path-row {
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 4px 2px 2px;
+  gap: 10px;
+  min-height: 30px;
+  flex-wrap: wrap;
 }
 
-.profile-avatar {
-  flex: none;
-  background: var(--app-brand-soft);
-  color: var(--app-brand);
+.page-title {
+  font-size: 14px;
   font-weight: 600;
-  font-size: 20px;
 }
 
-.profile-main {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-  flex: 1;
+.faint {
+  font-size: 11.5px;
 }
 
-.profile-name-row {
+.account-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 14px;
+  align-items: start;
+}
+
+.desc :deep(.n-descriptions-table-content) {
+  font-size: 12.5px;
+}
+
+.usage {
+  font-size: 15px;
+  color: var(--app-text);
+}
+
+.quota-bar {
+  margin: 10px 0 8px;
+}
+
+.quota-meta {
   display: flex;
-  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 11.5px;
+  color: var(--app-text-3);
+}
+
+.redeem {
+  display: flex;
   gap: 8px;
 }
 
-.profile-name {
-  font-size: 18px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  color: var(--app-text);
+.redeem :deep(.n-input) {
+  flex: 1;
 }
 
-.profile-mail {
-  font-size: 12.5px;
-  color: var(--app-text-3);
-}
-
-.profile-refresh {
-  flex: none;
-}
-
-.stat-row {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.stat {
+.invite-line {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 14px 16px 13px;
-  background: var(--app-surface);
-  border: 1px solid var(--app-border);
-  border-radius: 10px;
-  box-shadow: var(--app-shadow-sm);
-}
-
-.stat-label {
-  font-size: 12px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  margin: 4px 0 0;
+  font-size: 12.5px;
   color: var(--app-text-2);
 }
 
-.stat-value-row {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-}
-
-.stat-value {
-  font-size: 20px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
+.invite-code {
+  font-size: 12px;
   color: var(--app-text);
-  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
 }
 
-.stat-sub {
-  font-size: 12px;
+.sep {
   color: var(--app-text-3);
-  font-variant-numeric: tabular-nums;
+  opacity: 0.6;
 }
 
-.stat-bar {
-  margin: 2px 0;
-}
-
-.stat-foot {
-  font-size: 12px;
-  color: var(--app-text-3);
-  font-variant-numeric: tabular-nums;
-}
-
-.panel-row {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.panel {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 14px 16px 16px;
-  background: var(--app-surface);
-  border: 1px solid var(--app-border);
-  border-radius: 10px;
-  box-shadow: var(--app-shadow-sm);
-}
-
-.panel-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-height: 26px;
-}
-
-.panel-title {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--app-text);
-}
-
-.panel-rows {
-  :deep(.n-descriptions-table-header) {
-    width: 92px;
-    padding: 5px 0;
-    color: var(--app-text-3);
-    font-weight: 400;
-  }
-
-  :deep(.n-descriptions-table-content) {
-    padding: 5px 0;
-    color: var(--app-text);
-    font-variant-numeric: tabular-nums;
-  }
-
-  :deep(table) {
-    width: 100%;
-  }
-}
-
-.panel-form {
-  padding-top: 10px;
-  border-top: 1px solid var(--app-border-soft);
-}
-
-.panel-note {
-  margin: 2px 0 0;
-  font-size: 12px;
-  line-height: 1.7;
+.empty-hint {
+  margin: 8px 0 0;
+  font-size: 11.5px;
+  line-height: 1.6;
   color: var(--app-text-3);
 }
 
-.panel-empty {
-  font-size: 12.5px;
+.spin {
+  animation: spin 0.9s linear infinite;
 }
 
-@media (max-width: 760px) {
-  .stat-row,
-  .panel-row {
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (max-width: 900px) {
+  .account-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }

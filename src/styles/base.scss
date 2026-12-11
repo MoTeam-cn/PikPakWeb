@@ -1,33 +1,40 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
 :root {
-  --app-bg: #f5f6f8;
+  --app-bg: #f7f7f8;
   --app-surface: #ffffff;
-  --app-surface-muted: #fafbfc;
-  --app-border: #e9ecf2;
-  --app-border-soft: #f1f3f7;
-  --app-text: #1d2129;
-  --app-text-2: #4e5969;
-  --app-text-3: #86909c;
+  --app-surface-muted: #fafafa;
+  --app-border: #e4e5e9;
+  --app-border-soft: #ececef;
+  --app-text: #18181b;
+  --app-text-2: #52525b;
+  --app-text-3: #8b8b93;
   --app-brand: #2f6fed;
-  --app-brand-soft: #edf3ff;
-  --app-hover: #f5f8ff;
-  --app-shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.04);
-  --app-shadow-lg: 0 12px 32px rgba(16, 24, 40, 0.12);
+  --app-brand-soft: rgba(47, 111, 237, 0.1);
+  --app-hover: #f4f6f8;
+  --app-shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.05);
+  --app-shadow-lg: 0 12px 32px rgba(16, 24, 40, 0.14);
+  --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
 }
 
 html[data-theme='dark'] {
-  --app-bg: #0f1319;
-  --app-surface: #171c24;
-  --app-surface-muted: #1a2028;
-  --app-border: #2a323d;
-  --app-border-soft: #222833;
-  --app-text: #e6e8ec;
-  --app-text-2: #a9b2c0;
-  --app-text-3: #7f8a9a;
+  --app-bg: #101014;
+  --app-surface: #16181d;
+  --app-surface-muted: #1a1c22;
+  --app-border: #252932;
+  --app-border-soft: #1e222b;
+  --app-text: #e6e8ee;
+  --app-text-2: #8b93a7;
+  --app-text-3: #5d6779;
   --app-brand: #4c8dff;
   --app-brand-soft: rgba(76, 141, 255, 0.14);
-  --app-hover: #202733;
+  --app-hover: #1e2129;
   --app-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
-  --app-shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.5);
+  --app-shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.55);
 }
 
 html,
@@ -38,11 +45,73 @@ body,
 }
 
 body {
+  background: var(--app-bg);
+  color: var(--app-text);
+  font: 13px/1.55 "Inter", "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   font-synthesis: none;
+  text-rendering: optimizeLegibility;
 }
 
 ::selection {
   background: var(--app-brand-soft);
 }
+
+/* ---------- 通用排版 / 布局工具，页面里直接复用 ---------- */
+.mono,
+.num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.mono { font-size: 11.5px; }
+.num { font-size: 12.5px; }
+.dim { color: var(--app-text-2); }
+.faint { color: var(--app-text-3); }
+.grow { flex: 1 1 auto; min-width: 8px; }
+
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-bottom: 32px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* 卡片头部里跟在标题后面的计数 */
+.card-count {
+  margin-left: 8px;
+  color: var(--app-text-3);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+}
+
+/* 表格底部的一行统计：和表头同一套灰阶，不做第二个“卡中卡” */
+.table-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 38px;
+  padding: 0 14px;
+  border-top: 1px solid var(--app-border-soft);
+  color: var(--app-text-3);
+  font-size: 12px;
+}
+
+.table-foot .num { font-size: 12px; }

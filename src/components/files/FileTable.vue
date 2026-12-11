@@ -4,7 +4,6 @@ import {
   NButton,
   NDataTable,
   NDropdown,
-  NEmpty,
   NIcon,
   NTag,
   type DataTableColumns,
@@ -114,34 +113,30 @@ function onMore(key: string, file: PikPakFile) {
 }
 
 const columns = computed<DataTableColumns<PikPakFile>>(() => [
-  { type: 'selection', width: 44, align: 'center' },
+  { type: 'selection', width: 40, align: 'center' },
   {
     title: '名称',
     key: 'name',
-    minWidth: 300,
+    minWidth: 320,
     render: (file) => {
       const kind = fileKindOf(file);
       return h('div', { class: 'name-cell' }, [
-        h('span', { class: ['file-icon', 'file-icon--' + kind] }, [
-          h(NIcon, { size: 16 }, { default: () => h(ICONS[kind] || DocumentOutline) }),
-        ]),
-        h('div', { class: 'name-main' }, [
-          h('span', { class: 'name-text', title: file.name }, file.name),
-          file.phase && file.phase !== 'PHASE_TYPE_COMPLETE'
-            ? h(
-                NTag,
-                { size: 'small', type: 'warning', bordered: false, class: 'name-tag' },
-                { default: () => String(file.phase || '').replace('PHASE_TYPE_', '') },
-              )
-            : null,
-        ]),
+        h(NIcon, { size: 15, class: ['file-glyph', 'file-glyph--' + kind] }, { default: () => h(ICONS[kind] || DocumentOutline) }),
+        h('span', { class: 'name-text', title: file.name }, file.name),
+        file.phase && file.phase !== 'PHASE_TYPE_COMPLETE'
+          ? h(
+              NTag,
+              { size: 'tiny', type: 'warning', bordered: false, class: 'name-tag' },
+              { default: () => String(file.phase || '').replace('PHASE_TYPE_', '') },
+            )
+          : null,
       ]);
     },
   },
   {
     title: '大小',
     key: 'size',
-    width: 110,
+    width: 100,
     align: 'right',
     render: (file) =>
       file ? h('span', { class: 'num-cell' }, isFolder(file) ? '—' : formatBytes(file.size)) : '',
@@ -149,32 +144,31 @@ const columns = computed<DataTableColumns<PikPakFile>>(() => [
   {
     title: props.mode === 'trash' ? '删除时间' : '修改时间',
     key: 'modified_time',
-    width: 172,
+    width: 164,
     render: (file) => h('span', { class: 'num-cell time-cell' }, formatDate(file.modified_time || file.created_time)),
   },
   {
-    title: '操作',
+    title: '',
     key: 'actions',
-    width: 148,
+    width: 116,
     align: 'right',
     render: (file) => {
-      const always = props.mode === 'trash';
       if (props.mode === 'trash') {
         return h('div', { class: 'row-actions row-actions--always' }, [
           h(NButton, { text: true, type: 'primary', size: 'small', onClick: () => emit('action', 'restore', idsFor(file)) }, {
             default: () => '恢复',
           }),
           h(NButton, { text: true, type: 'error', size: 'small', onClick: () => emit('action', 'delete', idsFor(file)) }, {
-            default: () => '彻底删除',
+            default: () => '删除',
           }),
         ]);
       }
-      return h('div', { class: ['row-actions', always ? 'row-actions--always' : ''] }, [
+      return h('div', { class: 'row-actions' }, [
         isFolder(file)
           ? h(NButton, { text: true, type: 'primary', size: 'small', onClick: () => emit('open', file) }, {
               default: () => '打开',
             })
-          : h(NButton, { text: true, size: 'small', onClick: () => emit('preview', file) }, {
+          : h(NButton, { text: true, type: 'primary', size: 'small', onClick: () => emit('preview', file) }, {
               default: () => '预览',
             }),
         h(
@@ -257,11 +251,11 @@ function rowProps(file: PikPakFile) {
       :checked-row-keys="props.selected"
       :row-props="rowProps"
       :pagination="false"
-      :scroll-x="760"
+      :scroll-x="720"
       @update:checked-row-keys="(keys: Array<string | number>) => emit('update:selected', keys.map(String))"
     >
       <template #empty>
-        <n-empty :description="props.emptyText || '没有数据'" class="table-empty" />
+        <div class="table-empty">{{ props.emptyText || '没有数据' }}</div>
       </template>
     </n-data-table>
 
@@ -281,23 +275,21 @@ function rowProps(file: PikPakFile) {
 <style scoped lang="scss">
 .file-table {
   :deep(.n-data-table-th) {
-    height: 38px;
+    height: 34px;
     font-size: 12px;
-    letter-spacing: 0.02em;
+    font-weight: 500;
+    letter-spacing: 0;
+    color: var(--app-text-3);
   }
 
   :deep(.n-data-table-td) {
-    height: 50px;
+    height: 40px;
   }
 
   :deep(.n-data-table-td),
   :deep(.n-data-table-th) {
-    padding-left: 14px;
-    padding-right: 14px;
-  }
-
-  :deep(.n-data-table-tr) {
-    transition: background-color 0.12s ease;
+    padding-left: 12px;
+    padding-right: 12px;
   }
 
   :deep(.n-data-table-tr:hover .row-actions) {
@@ -305,62 +297,23 @@ function rowProps(file: PikPakFile) {
   }
 
   :deep(.n-data-table-empty) {
-    padding: 56px 0;
+    padding: 52px 0;
   }
 
   :deep(.name-cell) {
     display: flex;
     align-items: center;
-    gap: 10px;
-    min-width: 0;
-  }
-
-  :deep(.file-icon) {
-    display: grid;
-    place-items: center;
-    width: 30px;
-    height: 30px;
-    border-radius: 8px;
-    flex: none;
-    color: #4e5969;
-    background: #f2f4f8;
-  }
-
-  :deep(.file-icon--folder) {
-    color: #2f6fed;
-    background: #edf3ff;
-  }
-
-  :deep(.file-icon--video) {
-    color: #7c5cff;
-    background: #f1eeff;
-  }
-
-  :deep(.file-icon--audio) {
-    color: #d6336c;
-    background: #fdeef4;
-  }
-
-  :deep(.file-icon--image) {
-    color: #0f9b8e;
-    background: #e8f7f5;
-  }
-
-  :deep(.file-icon--document) {
-    color: #d98324;
-    background: #fdf3e7;
-  }
-
-  :deep(.file-icon--archive) {
-    color: #6b7785;
-    background: #f1f3f6;
-  }
-
-  :deep(.name-main) {
-    display: flex;
-    align-items: center;
     gap: 8px;
     min-width: 0;
+  }
+
+  :deep(.file-glyph) {
+    flex: none;
+    color: var(--app-text-3);
+  }
+
+  :deep(.file-glyph--folder) {
+    color: var(--app-brand);
   }
 
   :deep(.name-text) {
@@ -373,10 +326,13 @@ function rowProps(file: PikPakFile) {
 
   :deep(.name-tag) {
     flex: none;
+    margin-left: 2px;
   }
 
   :deep(.num-cell) {
+    font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
+    font-size: 11.5px;
     color: var(--app-text-2);
   }
 
@@ -388,7 +344,7 @@ function rowProps(file: PikPakFile) {
     display: flex;
     align-items: center;
     justify-content: flex-end;
-    gap: 6px;
+    gap: 4px;
     opacity: 0;
     transition: opacity 0.12s ease;
   }
@@ -397,43 +353,15 @@ function rowProps(file: PikPakFile) {
     opacity: 1;
   }
 
-  :deep(.table-empty) {
-    padding: 8px 0;
+  :deep(.more-btn) {
+    color: var(--app-text-3);
   }
-}
 
-:global(html[data-theme='dark']) :deep(.file-icon) {
-  background: #222832;
-  color: #9aa6b5;
-}
-
-:global(html[data-theme='dark']) :deep(.file-icon--folder) {
-  background: rgba(76, 141, 255, 0.16);
-  color: #7fb0ff;
-}
-
-:global(html[data-theme='dark']) :deep(.file-icon--video) {
-  background: rgba(124, 92, 255, 0.18);
-  color: #a894ff;
-}
-
-:global(html[data-theme='dark']) :deep(.file-icon--audio) {
-  background: rgba(214, 51, 108, 0.18);
-  color: #ee7ba0;
-}
-
-:global(html[data-theme='dark']) :deep(.file-icon--image) {
-  background: rgba(15, 155, 142, 0.18);
-  color: #52c9bd;
-}
-
-:global(html[data-theme='dark']) :deep(.file-icon--document) {
-  background: rgba(217, 131, 36, 0.18);
-  color: #e5a55c;
-}
-
-:global(html[data-theme='dark']) :deep(.file-icon--archive) {
-  background: #222832;
-  color: #9aa6b5;
+  :deep(.table-empty) {
+    padding: 40px 0;
+    text-align: center;
+    font-size: 12.5px;
+    color: var(--app-text-3);
+  }
 }
 </style>

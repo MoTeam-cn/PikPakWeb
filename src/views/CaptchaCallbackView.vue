@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { NButton, NCard, NFlex, NInput, NResult, useMessage } from 'naive-ui';
+import { NButton, NCard, NFlex, NIcon, NInput, NResult, useMessage } from 'naive-ui';
+import { CloudOutline } from '@vicons/ionicons5';
 import { api } from '@/api/client';
 
 /**
@@ -63,11 +64,17 @@ function back() {
 </script>
 
 <template>
-  <div class="wrap">
-    <n-card style="width: min(560px, 100%)">
+  <div class="auth-page">
+    <n-card class="auth-card" size="small">
+      <div class="auth-brand">
+        <span class="brand-mark"><n-icon :size="14"><cloud-outline /></n-icon></span>
+        <strong class="brand-name">PikPak Edge</strong>
+        <span class="faint">人机校验</span>
+      </div>
+
       <n-result
         :status="token ? 'success' : 'warning'"
-        :title="token ? '人机校验已通过' : '缺少校验令牌'"
+        :title="token ? '校验已通过' : '缺少校验令牌'"
         :description="
           token
             ? embedded
@@ -75,16 +82,17 @@ function back() {
               : '校验令牌已缓存，回到登录页即可直接登录。'
             : '地址里没有 captcha_token，请确认校验已通过且回跳地址带了参数。'
         "
+        size="small"
       >
         <template #footer>
-          <n-flex v-if="token" vertical :size="12" style="text-align: left">
+          <n-flex v-if="token" vertical :size="10">
             <n-input v-model:value="token" type="textarea" :autosize="{ minRows: 3, maxRows: 6 }" readonly />
             <n-flex justify="end" :size="8">
-              <n-button secondary @click="copy">复制</n-button>
-              <n-button type="primary" @click="back">回到登录页</n-button>
+              <n-button secondary size="small" @click="copy">复制</n-button>
+              <n-button type="primary" size="small" @click="back">回到登录页</n-button>
             </n-flex>
           </n-flex>
-          <n-button v-else type="primary" @click="back">回到登录页</n-button>
+          <n-button v-else type="primary" size="small" @click="back">回到登录页</n-button>
         </template>
       </n-result>
     </n-card>
@@ -92,11 +100,47 @@ function back() {
 </template>
 
 <style scoped lang="scss">
-.wrap {
-  min-height: 100vh;
+.auth-page {
   display: flex;
   align-items: center;
   justify-content: center;
+  min-height: 100vh;
   padding: 24px;
+  background: var(--app-bg);
+}
+
+.auth-card {
+  width: 100%;
+  max-width: 460px;
+  border-radius: 14px;
+  box-shadow: var(--app-shadow-lg);
+}
+
+.auth-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.brand-mark {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: 1px solid var(--app-brand);
+  color: var(--app-brand);
+  flex: none;
+}
+
+.brand-name {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.faint {
+  font-size: 11px;
+  color: var(--app-text-3);
 }
 </style>
