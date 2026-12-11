@@ -77,7 +77,7 @@ npm run proxy:check socks5h://127.0.0.1:10808
 
 ```bash
 npm run typecheck      # vue-tsc
-npm test               # 21 项断言（核心 11 + 适配层 10）
+npm test               # 57 项断言（离线 9 + 核心真上游 25 + 适配层 10 + 秒传链接 13）
 ```
 
 `npm test` 里有 2 项会真实请求 PikPak 上游（captcha init / signin / auth-token），
@@ -96,8 +96,10 @@ cloud-functions/api/[[default]].js   →  /api/*
 ```bash
 npm run sync:core
 npm run build
-npx edgeone makers deploy
+npx edgeone makers deploy -n pikpakweb
 ```
+
+> `-n` 首次会创建 Makers 项目；已绑定项目后可以省略。也可以在 GitHub Actions 里用 `deploy.yml` 的 `edgeone-makers` 目标部署。
 
 要点：
 
@@ -121,8 +123,13 @@ public/_redirects              →  SPA 回退规则（构建时复制到 dist/�
 ```bash
 npm run sync:core
 npm run build
-npx wrangler pages deploy dist
+
+# 首次：创建 Pages 项目（已存在会报错，可跳过）
+npx wrangler pages project create pikpakweb --production-branch=main
+npx wrangler pages deploy dist --project-name=pikpakweb
 ```
+
+> 项目名不是 `pikpakweb` 时，把两条命令里的名字一起换掉；GitHub Actions 里用 `CLOUDFLARE_PAGES_PROJECT` 变量覆盖。
 
 要点：
 
@@ -131,7 +138,56 @@ npx wrangler pages deploy dist
 - `public/_redirects` 内容是 `/* /index.html 200`，保证 `/files` 这类深链能进 SPA。
 - 若把 Functions 放在别的 path，改 `functions/api/[[default]].js` 的目录即可，核心代码不用动。
 
-## 4. 常见问题
+## 4. GitHub Actions 部署（推荐）
+
+工作流：`.github/workflows/deploy.yml`，**手动触发**，一次只发一个目标，避免每次 push 都覆盖线上。
+
+- 网页：仓库 **Actions → Deploy → Run workflow**，`target` 选 `cloudflare-pages` 或 `edgeone-makers`。
+- 命令行：
+
+```bash
+gh workflow run deploy.yml -f target=cloudflare-pages
+gh workflow run deploy.yml -f target=edgeone-makers
+```
+
+执行顺序：Checkout → Node 24 → `npm ci` → `npm run sync:core` → `npm run typecheck` →
+Cloudflare 目标跑 `npm run build` 后发布；EdgeOne 目标交给 CLI 自行构建（`sync:core` 仍然先跑）。
+Cloudflare 的 `main` 分支是生产部署，其他分支/手动运行是 preview。
+
+### 4.1 Secrets 与变量
+
+在 **Settings → Secrets and variables → Actions** 配置：
+
+| 目标 | Secret | 说明 |
+|---|---|---|
+| Cloudflare Pages | `CLOUDFLARE_API_TOKEN` | API Token，权限 **Account → Cloudflare Pages → Edit** |
+| Cloudflare Pages | `CLOUDFLARE_ACCOUNT_ID` | 账号 ID（Cloudflare 后台右侧栏，或 `wrangler whoami`） |
+| EdgeOne Makers | `EDGEONE_PAGES_API_TOKEN` | Makers 控制台创建的 API Token |
+
+可选的仓库变量（**Variables** 页，不是 Secrets）：
+
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `CLOUDFLARE_PAGES_PROJECT` | `pikpakweb` | Pages 项目名；不存在时工作流会先调 API 创建，生产分支 `main` |
+| `EDGEONE_PROJECT` | `pikpakweb` | Makers 项目名，首次由 `edgeone makers deploy -n` 创建 |
+
+Cloudflare 实际执行：
+
+```bash
+wrangler pages deploy dist --project-name=<项目名> --branch=<当前分支> --commit-dirty=true
+```
+
+EdgeOne 实际执行：
+
+```bash
+npm install -g edgeone@latest
+EDGEONE_PAGES_API_TOKEN=... edgeone makers deploy -n <项目名> --json
+```
+
+> 工作流不跑 `npm test`（真上游调用需要网络且在 CI 里有配额风险），测试由 `ci.yml` 在 push / PR 时跑；
+> 部署前确认 CI 是绿的即可。
+
+## 5. 常见问题
 
 | 现象 | 原因 | 处理 |
 |---|---|---|

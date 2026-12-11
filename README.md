@@ -125,14 +125,29 @@ npm run build          # 产物在 dist/
 
 ## 部署
 
-完整步骤见 [docs/DEPLOY.md](docs/DEPLOY.md)，最短路径：
+完整步骤见 [docs/DEPLOY.md](docs/DEPLOY.md)。本地最短路径：
 
 ```bash
 npm run sync:core && npm run build
 
-npx edgeone makers deploy     # EdgeOne Makers
-npx wrangler pages deploy dist  # Cloudflare Pages
+# EdgeOne Makers（首次加 -n 项目名）
+npx edgeone makers deploy -n pikpakweb
+
+# Cloudflare Pages（首次先 project create）
+npx wrangler pages project create pikpakweb --production-branch=main
+npx wrangler pages deploy dist --project-name=pikpakweb
 ```
+
+也提供 GitHub Actions 手动工作流 `.github/workflows/deploy.yml`，可选发到 EdgeOne Makers 或 Cloudflare Pages：
+
+```bash
+gh workflow run deploy.yml -f target=cloudflare-pages
+gh workflow run deploy.yml -f target=edgeone-makers
+```
+
+需要在仓库 Actions Secrets 里配置 `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID`，或
+`EDGEONE_PAGES_API_TOKEN`；项目名可用 `CLOUDFLARE_PAGES_PROJECT` / `EDGEONE_PROJECT` 变量覆盖。
+详见 [docs/DEPLOY.md](docs/DEPLOY.md#4-github-actions-部署推荐)。
 
 部署前必须执行 `npm run sync:core`：两个平台的构建器都不保证追踪跨目录相对引用，核心代码会被复制进各自函数目录。
 
