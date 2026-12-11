@@ -145,7 +145,7 @@ onBeforeUnmount(stop);
   </n-modal>
 </template>
 
-<style scoped>
+<style scoped lang="scss">
 .frame-wrap {
   position: relative;
   height: min(58vh, 480px);

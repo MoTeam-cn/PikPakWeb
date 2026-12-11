@@ -67,3 +67,21 @@ export const KIND_LABELS: Record<FileKind, string> = {
   archive: '压缩包',
   other: '文件',
 };
+
+
+/** 相对时间：3 分钟前 / 2 小时前 / 昨天 / 3 天前，超过 7 天回退到绝对时间 */
+export function relativeTime(input?: string | null): string {
+  if (!input) return '—';
+  const date = new Date(input);
+  if (Number.isNaN(date.getTime())) return '—';
+  const diff = Date.now() - date.getTime();
+  const minute = 60_000;
+  const hour = 60 * minute;
+  const day = 24 * hour;
+  if (diff < minute) return '刚刚';
+  if (diff < hour) return Math.floor(diff / minute) + ' 分钟前';
+  if (diff < day) return Math.floor(diff / hour) + ' 小时前';
+  if (diff < 2 * day) return '昨天';
+  if (diff < 7 * day) return Math.floor(diff / day) + ' 天前';
+  return formatDate(input);
+}

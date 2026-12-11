@@ -199,7 +199,7 @@ onMounted(() => {
   </div>
 </template>
 
-<style scoped>
+<style scoped lang="scss">
 .page {
   height: 100%;
   overflow: auto;

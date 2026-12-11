@@ -2,7 +2,7 @@
 
 把 [PikPakWeb](https://github.com/UallenQbit/PikPakWeb)（PHP 版第三方 PikPak 客户端）的**接口请求逻辑**移植到边缘运行时的站点平台：一份平台无关的边缘函数 + 一套自写的 Vue 3 / Naive UI 前端，可原样部署到 **Cloudflare Pages** 或 **EdgeOne Makers**。
 
-- 前端：Vue 3 + TypeScript + Vite + Naive UI + Pinia + Vue Router（UI 全部自写，未用任何现成模板）
+- 前端：Vue 3 + TypeScript + Webpack + SCSS + Naive UI + Pinia + Vue Router（UI 全部自写，未用任何现成模板）
 - 后端：`edge-core/` 纯 Web 标准实现（fetch / Request / Response），零 Node 依赖
 - 适配层：`functions/`（Cloudflare Pages Functions）、`cloud-functions/`（EdgeOne Makers Cloud Functions）各一行转发
 - 登录前置：应用内嵌人机校验弹窗（校验页 iframe + 自动回传 token）
@@ -61,11 +61,9 @@ pikpak-edge/
 
 ```bash
 npm install
-npm run dev            # http://localhost:5180
-```
+npm run dev            # http://localhost:5180，webpack-dev-server
 
-本地 dev server 不另起后端进程：`vite.config.ts` 的插件把 `/api/*` 直接交给 `edge-core/pikpak-core.js`，
-与线上边缘函数跑的是同一份代码。
+本地 dev server 不另起后端进程：`webpack.config.cjs` 的 `setupMiddlewares` 把 `/api/*` 直接交给 `edge-core/pikpak-core.js`，与线上边缘函数跑的是同一份代码。
 
 ```bash
 npm run typecheck      # vue-tsc，0 错误

@@ -68,8 +68,8 @@ npm run proxy:check socks5h://127.0.0.1:10808
 回跳地址默认取当前站点 origin（`http://127.0.0.1:5180/captcha-callback` 或线上域名），
 要固定成别的地址就设 `PIKPAK_CAPTCHA_REDIRECT_URI`。
 
-`/api/*` 由 `vite.config.ts` 内的插件直接转给 `edge-core/pikpak-core.js`，与线上同一份代码。
-改 `edge-core/` 里的文件会触发 dev server 重启。
+`/api/*` 由 `webpack.config.cjs` 的 `setupMiddlewares`直接转给 `edge-core/pikpak-core.js`，与线上同一份代码。
+改 `edge-core/` 里的文件会触发 dev server 重载（dev 中间件每次请求现 import）。
 
 自检：
 
@@ -99,7 +99,7 @@ npx edgeone makers deploy
 
 要点：
 
-- 静态产物目录是 `dist/`（Vite 默认），平台按框架预设自动识别。
+- 静态产物目录是 `dist/`（webpack 输出），平台按框架预设自动识别。
 - 函数文件必须带扩展名（`.js`），catch-all 命名必须是 `[[default]].js`，否则会被当成静态文件、`/api/*` 静默回退到 `index.html`。
 - 环境变量在 Makers 控制台配置；函数里通过 `context.env` 读取，不要用 `process.env`。
 - 深度链接（直接打开 `/files`）如果 404，二选一：

@@ -91,7 +91,7 @@ async function goto(index: number) {
   </n-modal>
 </template>
 
-<style scoped>
+<style scoped lang="scss">
 .crumbs {
   display: flex;
   align-items: center;

@@ -4,6 +4,7 @@ import {
   NConfigProvider,
   NDialogProvider,
   NGlobalStyle,
+  NLoadingBarProvider,
   NMessageProvider,
   NNotificationProvider,
   darkTheme,
@@ -32,12 +33,14 @@ const themeOverrides: GlobalThemeOverrides = {
 <template>
   <n-config-provider :theme="theme" :theme-overrides="themeOverrides" :locale="zhCN" :date-locale="dateZhCN">
     <n-global-style />
-    <n-message-provider :max="4">
-      <n-dialog-provider>
-        <n-notification-provider>
-          <router-view />
-        </n-notification-provider>
-      </n-dialog-provider>
-    </n-message-provider>
+    <n-loading-bar-provider>
+      <n-message-provider :max="4" placement="top">
+        <n-dialog-provider>
+          <n-notification-provider :max="3">
+            <router-view />
+          </n-notification-provider>
+        </n-dialog-provider>
+      </n-message-provider>
+    </n-loading-bar-provider>
   </n-config-provider>
 </template>

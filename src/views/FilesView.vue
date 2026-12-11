@@ -596,7 +596,7 @@ function isSelected(id: string) {
   </div>
 </template>
 
-<style scoped>
+<style scoped lang="scss">
 .page {
   height: 100%;
   display: flex;

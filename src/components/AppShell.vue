@@ -177,7 +177,7 @@ onBeforeUnmount(offAuthExpired);
   </n-layout>
 </template>
 
-<style scoped>
+<style scoped lang="scss">
 .brand {
   display: flex;
   align-items: center;
@@ -185,11 +185,14 @@ onBeforeUnmount(offAuthExpired);
   padding: 16px 16px 12px;
 }
 
+$primary: #18a058;
+$primary-hover: #36ad6a;
+
 .brand-logo {
   width: 34px;
   height: 34px;
   border-radius: 10px;
-  background: linear-gradient(135deg, #18a058, #36ad6a);
+  background: linear-gradient(135deg, $primary, $primary-hover);
   color: #fff;
   font-weight: 700;
   font-size: 18px;

@@ -287,7 +287,7 @@ async function submitSignup() {
   </div>
 </template>
 
-<style scoped>
+<style scoped lang="scss">
 .login-page {
   height: 100vh;
   display: grid;

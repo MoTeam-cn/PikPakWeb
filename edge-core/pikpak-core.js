@@ -441,18 +441,18 @@ export const ACTIONS = {
     return { task_id: data.task_id };
   },
 
-  /** 清空回收站：实测只接受 DELETE（POST 会 501 Method Not Allowed） */
+  /**
+   * 清空回收站：实测唯一端点是 DELETE /drive/v1/files/trash:empty
+   * （POST 会 501）。回收站本来就是空的时候，上游会回 file_not_found(5)，
+   * 这种情况按成功处理，否则用户清空第二次会被报错劝住。
+   */
   'file.emptyTrash': async (cfg, params, ctx) => {
     const token = requireToken(ctx);
     try {
       await drive(cfg, { path: '/drive/v1/files/trash:empty', method: 'DELETE', token });
     } catch (err) {
-      // 个别路由下只有 trash 本体可用，退一步
-      if (err instanceof PikPakError && (err.code === 'E_UPSTREAM' || err.code === 'E_UPSTREAM_UNAVAILABLE')) {
-        await drive(cfg, { path: '/drive/v1/files/trash', method: 'DELETE', token });
-      } else {
-        throw err;
-      }
+      const notFound = err instanceof PikPakError && (err.upstream?.error === 'file_not_found' || err.upstream?.error_code === 5);
+      if (!notFound) throw err;
     }
     return { emptied: true };
   },

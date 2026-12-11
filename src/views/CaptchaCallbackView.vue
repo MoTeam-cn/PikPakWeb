@@ -92,7 +92,7 @@ function back() {
   </div>
 </template>
 
-<style scoped>
+<style scoped lang="scss">
 .wrap {
   min-height: 100vh;
   display: flex;

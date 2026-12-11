@@ -31,7 +31,8 @@ const routes: RouteRecordRaw[] = [
 ];
 
 // 部署目标不保证支持 SPA 回退时，构建加 VITE_ROUTER_MODE=hash 即可切成 hash 路由
-const useHash = import.meta.env.VITE_ROUTER_MODE === 'hash';
+declare const __ROUTER_MODE_HASH__: boolean;
+const useHash = typeof __ROUTER_MODE_HASH__ !== 'undefined' && __ROUTER_MODE_HASH__;
 
 const router = createRouter({
   history: useHash ? createWebHashHistory() : createWebHistory(),
