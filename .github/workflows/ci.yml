@@ -19,7 +19,7 @@ jobs:
         run: npm run sync:core
       - name: typecheck
         run: npm run typecheck
-      - name: core + adapter tests
+      - name: offline + core + adapter tests
         run: npm test
       - name: build
         run: npm run build

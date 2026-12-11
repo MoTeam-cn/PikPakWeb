@@ -76,7 +76,7 @@ npm run dev            # http://localhost:5180，webpack-dev-server
 
 ```bash
 npm run typecheck      # vue-tsc，0 错误
-npm test               # 核心冒烟 + 适配层集成，共 25 项断言
+npm test               # 离线 7 + 核心真上游 24 + 适配层 10 = 41 项断言
 npm run build          # 产物在 dist/
 ```
 

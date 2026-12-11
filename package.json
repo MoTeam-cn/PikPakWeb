@@ -13,13 +13,14 @@
     "sync:core": "node scripts/sync-core.mjs",
     "test:core": "node scripts/test-core.mjs",
     "test:adapters": "node scripts/test-adapters.mjs",
-    "test": "node scripts/test-core.mjs && node scripts/test-adapters.mjs",
+    "test": "node scripts/test-offline.mjs && node scripts/test-core.mjs && node scripts/test-adapters.mjs",
     "deploy:edgeone": "npm run sync:core && npm run build && edgeone makers deploy",
     "deploy:cf": "npm run sync:core && npm run build && wrangler pages deploy dist",
     "proxy:check": "node scripts/proxy-check.mjs",
     "proxy:login": "node scripts/login-compare.mjs",
     "proxy:e2e": "node scripts/e2e-proxy.mjs",
-    "typecheck:strict": "vue-tsc --noEmit -p tsconfig.json"
+    "typecheck:strict": "vue-tsc --noEmit -p tsconfig.json",
+    "test:offline": "node scripts/test-offline.mjs"
   },
   "dependencies": {
     "@vicons/ionicons5": "^0.13.0",
