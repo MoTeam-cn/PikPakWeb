@@ -63,6 +63,28 @@ const refreshDevice = await rpc('auth.refresh', { refresh_token: 'eyJhbGciOiJIUz
 const refreshDeviceBody = await refreshDevice.json();
 check('auth.refresh 失败时不再吐上游原文', refreshDeviceBody.error.code === 'E_REFRESH_REJECTED', refreshDeviceBody.error);
 
+// 真实上游：所有 drive 路由必须「路由存在 + 方法正确」——动词写错会退化成 501/400，
+// 这正是之前「清空回收站 501」「批量移动 400」的成因，逐条钉住
+const routeCases = [
+  ['file.emptyTrash', {}],
+  ['file.batch', { operation: 'trash', ids: ['x'] }],
+  ['file.batch', { operation: 'untrash', ids: ['x'] }],
+  ['file.batch', { operation: 'delete', ids: ['x'] }],
+  ['file.batch', { operation: 'copy', ids: ['x'], to_parent_id: 'x' }],
+  ['file.batch', { operation: 'move', ids: ['x'], to_parent_id: 'x' }],
+  ['file.detail', { id: 'x' }],
+  ['offline.delete', { task_ids: 'x' }],
+];
+for (const [action, params] of routeCases) {
+  const res = await rpc(action, params, 'bogus-token');
+  const body = await res.json();
+  check(
+    action + ' ' + (params.operation || '') + ' 路由/方法正确(401)',
+    Boolean(body.error) && body.error.code === 'E_TOKEN_INVALID',
+    body.error || body,
+  );
+}
+
 // 真实上游：带假令牌访问列表 / 容量 / 会员 / 任务，预期统一翻译成 E_TOKEN_INVALID
 for (const action of ['file.list', 'about.quota', 'vip.info', 'offline.list']) {
   const res = await rpc(action, {}, 'bogus-token');

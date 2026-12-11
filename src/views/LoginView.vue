@@ -14,6 +14,7 @@ import {
   useMessage,
 } from 'naive-ui';
 import { ApiError, api } from '@/api/client';
+import CaptchaDialog from '@/components/dialogs/CaptchaDialog.vue';
 import { useSessionStore } from '@/stores/session';
 
 const router = useRouter();
@@ -31,6 +32,7 @@ const captchaToken = ref('');
 const regionBlocked = ref(false);
 const diagnoseNote = ref('');
 const captchaFromCallback = ref(false);
+const captchaDialog = ref(false);
 
 const CAPTCHA_KEY = 'pikpak-edge.captcha-token';
 
@@ -74,6 +76,7 @@ async function submitLogin() {
     if (err instanceof ApiError) {
       if (err.code === 'E_CAPTCHA_REQUIRED' && typeof err.detail === 'string') {
         captchaUrl.value = err.detail;
+        captchaDialog.value = true; // 直接开应用内弹窗，用户不用切窗口
       }
       // signin 返回 invalid_grant / AccessProhibited：上游按出口地区/风控拒绝，与请求体无关
       const upstreamText = String(err.detail ?? '') + (err.endpoint ?? '');
@@ -93,6 +96,14 @@ async function submitLogin() {
   } finally {
     loginLoading.value = false;
   }
+}
+
+async function onCaptchaResolved(value: string) {
+  captchaToken.value = value;
+  captchaFromCallback.value = true;
+  captchaDialog.value = false;
+  loginError.value = '';
+  await submitLogin();
 }
 
 async function sendCode() {
@@ -263,6 +274,12 @@ async function submitSignup() {
         </n-tab-pane>
       </n-tabs>
     </div>
+
+    <captcha-dialog
+      v-model:show="captchaDialog"
+      :url="captchaUrl"
+      @resolved="onCaptchaResolved"
+    />
   </div>
 </template>
 

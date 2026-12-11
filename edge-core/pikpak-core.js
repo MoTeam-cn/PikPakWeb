@@ -422,7 +422,12 @@ export const ACTIONS = {
       throw new PikPakError('E_UNKNOWN_ACTION', { httpStatus: 400, detail: operation });
     }
     const body = { ids: Array.isArray(ids) ? ids : [ids] };
-    if (operation === 'copy' || operation === 'move') body.to_parent_id = params.to_parent_id || '';
+    // 实测：字段是 to，且必须是对象 { parent_id }（字符串会 proto syntax error，
+    // 写成 to_parent_id 会 400 invalid BatchCopyFilesRequest.To: value is required）
+    if (operation === 'copy' || operation === 'move') {
+      const target = params.to_parent_id || params.to || '';
+      body.to = { parent_id: typeof target === 'string' ? target : (target && target.parent_id) || '' };
+    }
     const data = await drive(cfg, {
       path: '/drive/v1/' + endpoint,
       method: 'POST',
@@ -435,14 +440,19 @@ export const ACTIONS = {
     return { task_id: data.task_id };
   },
 
-  /** 清空回收站 */
+  /** 清空回收站：实测只接受 DELETE（POST 会 501 Method Not Allowed） */
   'file.emptyTrash': async (cfg, params, ctx) => {
-    await drive(cfg, {
-      path: '/drive/v1/files/trash:empty',
-      method: 'POST',
-      token: requireToken(ctx),
-      body: {},
-    });
+    const token = requireToken(ctx);
+    try {
+      await drive(cfg, { path: '/drive/v1/files/trash:empty', method: 'DELETE', token });
+    } catch (err) {
+      // 个别路由下只有 trash 本体可用，退一步
+      if (err instanceof PikPakError && (err.code === 'E_UPSTREAM' || err.code === 'E_UPSTREAM_UNAVAILABLE')) {
+        await drive(cfg, { path: '/drive/v1/files/trash', method: 'DELETE', token });
+      } else {
+        throw err;
+      }
+    }
     return { emptied: true };
   },
 
@@ -558,12 +568,6 @@ export const ACTIONS = {
     const data = await drive(cfg, { path: '/drive/v1/privilege/vip', token: requireToken(ctx) });
     const payload = data.data || {};
     return { status: payload.status || 'NON_VIP', expire: payload.expire || '', result: data.result || null };
-  },
-
-  /** 会员商品列表（对应 List_VIP.php） */
-  'vip.products': async (cfg, params, ctx) => {
-    const data = await drive(cfg, { path: '/vip/v1/stripe/products', method: 'POST', token: requireToken(ctx), body: params.body || {} });
-    return data;
   },
 
   /** 兑换会员码（对应 MemberCode.php） */

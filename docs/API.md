@@ -75,8 +75,8 @@ x-device-id: <device_id>              // 登录返回后必须一直带，PikPak
 | `file.detail` | `id` | `name`, `size`, `hash`, `web_content_link`, `medias[]`, `thumbnail` |
 | `file.folder.create` | `name`, `parent_id` | `id`, `name` |
 | `file.rename` | `id`, `name` | `id`, `name` |
-| `file.batch` | `operation`(`trash`\|`untrash`\|`copy`\|`move`\|`delete`), `ids[]`, `to_parent_id` | `task_id` |
-| `file.emptyTrash` | — | `emptied` |
+| `file.batch` | `operation`(`trash`\|`untrash`\|`copy`\|`move`\|`delete`), `ids[]`, `to_parent_id`（复制/移动必填） | `task_id`；上游字段是 `to: { parent_id }`，这里做了映射 |
+| `file.emptyTrash` | — | `emptied`（上游是 `DELETE /drive/v1/files/trash:empty`，POST 会 501） |
 | `file.importByHash` | `name`, `size`, `hash`, `parent_id` | `imported`, `file` |
 
 `file.list` 的默认过滤条件与 PikPakWeb 一致：`{"phase":{"eq":"PHASE_TYPE_COMPLETE"},"trashed":{"eq":false}}`；
@@ -98,7 +98,6 @@ x-device-id: <device_id>              // 登录返回后必须一直带，PikPak
 |---|---|---|
 | `about.quota` | — | `limit`, `usage`, `usage_in_trash`, `free` |
 | `vip.info` | — | `status`, `expire`, `result` |
-| `vip.products` | `body` | 上游原始商品结构 |
 | `vip.activate` | `activation_code` | `activated` |
 | `invite.info` | — | 上游原始邀请结构（`add_days` 等） |
 | `system.diagnose` | 可选 `email` | `auth_mode`, `captcha_meta`, `captcha_redirect_uri`, `country_code`, `human_captcha_required`, `captcha_event`, `note`（不需要令牌，不碰账号数据） |

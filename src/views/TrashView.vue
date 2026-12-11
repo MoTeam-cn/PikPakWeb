@@ -55,6 +55,19 @@ async function restore() {
   }
 }
 
+async function restoreOne(id: string) {
+  loading.value = true;
+  try {
+    await api.batch({ operation: 'untrash', ids: [id] });
+    message.success('已恢复');
+    await load();
+  } catch (err) {
+    message.error(err instanceof Error ? err.message : '恢复失败');
+  } finally {
+    loading.value = false;
+  }
+}
+
 function confirmDelete(targets: string[], title: string, content: string) {
   if (!targets.length) return;
   dialog.error({
@@ -139,6 +152,7 @@ onMounted(() => void load());
           <span class="cell-name">名称</span>
           <span class="cell-size">大小</span>
           <span class="cell-time">删除时间</span>
+          <span class="cell-act">操作</span>
         </div>
         <div
           v-for="file in items"
@@ -156,6 +170,10 @@ onMounted(() => void load());
           </span>
           <span class="cell-size pe-mono">{{ isFolder(file) ? '—' : formatBytes(file.size) }}</span>
           <span class="cell-time pe-muted">{{ formatDate(file.modified_time || file.created_time) }}</span>
+          <span class="cell-act" @click.stop>
+            <n-button quaternary size="tiny" @click="restoreOne(file.id)">恢复</n-button>
+            <n-button quaternary size="tiny" type="error" @click="confirmDelete([file.id], '彻底删除', '将彻底删除「' + file.name + '」，无法恢复。')">删除</n-button>
+          </span>
         </div>
       </div>
       <div v-if="nextToken" class="load-more">
@@ -185,7 +203,7 @@ onMounted(() => void load());
 .thead,
 .trow {
   display: grid;
-  grid-template-columns: 40px minmax(220px, 1fr) 110px 160px;
+  grid-template-columns: 40px minmax(220px, 1fr) 110px 150px 130px;
   align-items: center;
   gap: 8px;
   padding: 8px 10px;
@@ -217,6 +235,13 @@ onMounted(() => void load());
   align-items: center;
   gap: 8px;
   min-width: 0;
+}
+
+.cell-act {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
 }
 
 .load-more {

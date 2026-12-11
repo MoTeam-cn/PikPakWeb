@@ -5,6 +5,7 @@
 - 前端：Vue 3 + TypeScript + Vite + Naive UI + Pinia + Vue Router（UI 全部自写，未用任何现成模板）
 - 后端：`edge-core/` 纯 Web 标准实现（fetch / Request / Response），零 Node 依赖
 - 适配层：`functions/`（Cloudflare Pages Functions）、`cloud-functions/`（EdgeOne Makers Cloud Functions）各一行转发
+- 登录前置：应用内嵌人机校验弹窗（校验页 iframe + 自动回传 token）
 - 状态：**第一轮移植完成** —— 登录/注册、文件浏览、批量操作、回收站、离线下载、秒传、容量、会员、邀请全部打通
 
 ## 架构
@@ -94,7 +95,6 @@ npm run build          # 产物在 dist/
 | 离线 | `offline.delete` | 删除任务 | DeleteOffline.php |
 | 账号数据 | `about.quota` | 容量 | GetUserQuota.php |
 | 账号数据 | `vip.info` | 会员状态 | VIPExpiredTime.php |
-| 账号数据 | `vip.products` | 会员商品 | List_VIP.php |
 | 账号数据 | `vip.activate` | 兑换会员码 | MemberCode.php |
 | 账号数据 | `invite.info` | 邀请奖励 | InviteInfo.php |
 
