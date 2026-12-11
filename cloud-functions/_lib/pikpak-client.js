@@ -11,7 +11,7 @@
  * 原始对应关系见 docs/PORTING.md。
  */
 
-import { STATUS, ERROR_MESSAGES } from './status-codes.js';
+import { STATUS, ERROR_MESSAGES, translateUpstream } from './status-codes.js';
 
 export { STATUS, ERROR_MESSAGES };
 
@@ -196,60 +196,6 @@ export function resolveConfig(env) {
  * @returns {Promise<{httpStatus:number, json:any, text:string}>}
  */
 
-/** 把上游错误体翻译成统一异常 */
-function translateUpstream(json, httpStatus, endpoint) {
-  const error = json && json.error;
-  const errorCode = json && json.error_code;
-  const description = (json && (json.error_description || json.error)) || 'HTTP ' + httpStatus;
-  const upstream = {
-    error: error || null,
-    error_code: errorCode === undefined ? null : errorCode,
-    error_description: json && json.error_description ? json.error_description : null,
-    httpStatus,
-    endpoint: endpoint || null,
-  };
-
-  const hasError = Boolean(error) || (errorCode !== undefined && errorCode !== 0 && errorCode !== null) || httpStatus >= 400;
-
-  if (!hasError) return json;
-
-  if (errorCode === 16 || error === 'unauthenticated' || error === 'invalid_token') {
-    return { __error: new PikPakError('E_TOKEN_INVALID', { status: STATUS.TOKEN_INVALID, httpStatus: 401, upstream }) };
-  }
-  if (error === 'invalid account or password') {
-    return { __error: new PikPakError('E_BAD_CREDENTIALS', { status: STATUS.BAD_CREDENTIALS, httpStatus: 401, upstream }) };
-  }
-  if (error === 'verification failed') {
-    return { __error: new PikPakError('E_ACCOUNT_NOT_FOUND', { status: STATUS.ACCOUNT_NOT_FOUND, httpStatus: 404, upstream }) };
-  }
-  if (error === 'captcha_invalid' || errorCode === 4002) {
-    return { __error: new PikPakError('E_CAPTCHA', { status: STATUS.CAPTCHA_FAILED, httpStatus: 400, upstream }) };
-  }
-  // 8 = 验证码频率上限；10 / aborted / 409 = 上游整体限流（探测太密时会遇到）
-  if (errorCode === 8 || errorCode === 10 || error === 'aborted' || httpStatus === 409) {
-    return { __error: new PikPakError('E_RATE_LIMITED', { status: STATUS.RATE_LIMITED, httpStatus: 429, upstream }) };
-  }
-  // 刷新令牌被拒：invalid_grant / 4126（AccessProhibited、invalidate refresh token 等）
-  if (error === 'invalid_grant' || errorCode === 4126) {
-    return { __error: new PikPakError('E_REFRESH_REJECTED', { status: STATUS.TOKEN_INVALID, httpStatus: 401, upstream }) };
-  }
-  if (errorCode === 4014) {
-    return { __error: new PikPakError('E_VERIFY_CODE_WRONG', { status: STATUS.VERIFY_CODE_WRONG, httpStatus: 400, upstream }) };
-  }
-  if (error === 'invalid_activation_code') {
-    return { __error: new PikPakError('E_ACTIVATE_CODE_INVALID', { status: STATUS.ACTIVATE_CODE_INVALID, httpStatus: 400, upstream }) };
-  }
-  if (error === 'activation_code_reused') {
-    return { __error: new PikPakError('E_ACTIVATE_CODE_REUSED', { status: STATUS.ACTIVATE_CODE_REUSED, httpStatus: 400, upstream }) };
-  }
-  return {
-    __error: new PikPakError('E_UPSTREAM', {
-      httpStatus: httpStatus >= 400 ? httpStatus : 502,
-      message: ERROR_MESSAGES.E_UPSTREAM + '：' + description,
-      upstream,
-    }),
-  };
-}
 
 /** 上游请求 + 错误翻译，一步到位 */
 export async function pikpakCall(cfg, options) {

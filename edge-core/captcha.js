@@ -11,8 +11,12 @@
  *   3. 该接口不能带 ?client_id= 查询参数（其余 user 系接口反而需要）。
  */
 
-/** 模块级缓存：边缘实例生命周期内复用同一枚 token */
-const captchaCache = { token: '', expiresAt: 0 };
+/**
+ * 模块级缓存：边缘实例生命周期内复用同一枚 token。
+ * token 与签发它的 device_id 绑定 —— 换 device 复用会被上游判 captcha_invalid，
+ * 所以这里一并记住 deviceId，不一致就重新 init。
+ */
+const captchaCache = { token: '', expiresAt: 0, deviceId: '' };
 
 /** 人工过验后回传的 token 按多久计（上游未明确给出；30 分钟，过期后走 9 号重建） */
 const MANUAL_TOKEN_TTL_MS = 30 * 60 * 1000;
@@ -26,21 +30,27 @@ export function newDeviceId() {
 }
 
 /** 缓存里的 token 是否可用（留 30 秒余量） */
-export function cachedCaptchaUsable() {
+/**
+ * 缓存 token 是否可用于该设备（不给 deviceId 时只校验有效期）。
+ * 上游把 captcha_token 绑在签发时的 device_id 上，跨设备复用会 4002 captcha_invalid。
+ */
+export function cachedCaptchaUsable(deviceId) {
   if (!captchaCache.token) return false;
   if (captchaCache.expiresAt && Date.now() > captchaCache.expiresAt - 30_000) return false;
+  if (deviceId && captchaCache.deviceId && captchaCache.deviceId !== deviceId) return false;
   return true;
 }
 
 /** 当前缓存 token（供请求通道附带 X-Captcha-Token 头） */
-export function currentCaptchaToken() {
-  return cachedCaptchaUsable() ? captchaCache.token : '';
+export function currentCaptchaToken(deviceId) {
+  return cachedCaptchaUsable(deviceId) ? captchaCache.token : '';
 }
 
 /** 缓存状态（供诊断动作展示） */
 export function captchaCacheState() {
   return {
     token: Boolean(captchaCache.token),
+    device_id: captchaCache.deviceId || null,
     expiresAt: captchaCache.expiresAt,
     expiresIn: captchaCache.expiresAt ? Math.max(0, Math.round((captchaCache.expiresAt - Date.now()) / 1000)) : 0,
   };
@@ -50,13 +60,15 @@ export function captchaCacheState() {
 export function invalidateCaptcha() {
   captchaCache.token = '';
   captchaCache.expiresAt = 0;
+  captchaCache.deviceId = '';
 }
 
 /** 人工过验后回传的 token 写进缓存（review 通过的 token 含金量更高） */
-export function storeManualCaptchaToken(token) {
+export function storeManualCaptchaToken(token, deviceId) {
   if (!token) return;
   captchaCache.token = String(token);
   captchaCache.expiresAt = Date.now() + MANUAL_TOKEN_TTL_MS;
+  captchaCache.deviceId = deviceId || '';
 }
 
 /** 人工过验后能拿回 captcha_token 的回跳地址 */
@@ -81,12 +93,12 @@ export function buildCaptchaMeta(mode, kind, email) {
  * @param {Function} userCall 预绑定 cfg 的 user 通道（见 channels.js）
  */
 export async function obtainCaptchaToken(userCall, cfg, action, meta, deviceId) {
-  if (cachedCaptchaUsable()) {
+  const device = deviceId || cfg.deviceId || newDeviceId();
+  if (cachedCaptchaUsable(device)) {
     return { token: captchaCache.token, url: '', cached: true };
   }
 
   const redirectUri = resolveRedirectUri(cfg);
-  const device = deviceId || cfg.deviceId || newDeviceId();
   const body =
     cfg.authMode === 'strict'
       ? { captcha_token: captchaCache.token, client_id: cfg.clientId, device_id: device, action, meta, redirect_uri: redirectUri }
@@ -99,5 +111,6 @@ export async function obtainCaptchaToken(userCall, cfg, action, meta, deviceId) 
   }
   captchaCache.token = data.captcha_token;
   captchaCache.expiresAt = data.expires_in ? Date.now() + data.expires_in * 1000 : 0;
+  captchaCache.deviceId = device;
   return { token: data.captcha_token, url: data.url || '', cached: false };
 }

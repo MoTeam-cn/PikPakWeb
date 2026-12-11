@@ -19,7 +19,7 @@ import { PikPakError, pikpakCall } from './pikpak-client.js';
 /** drive 系接口（api-drive.mypikpak.com） */
 export async function drive(cfg, options) {
   const opts = Object.assign({ host: 'drive', deviceId: cfg.deviceId }, options);
-  if (!opts.captchaToken && cachedCaptchaUsable()) opts.captchaToken = currentCaptchaToken();
+  if (!opts.captchaToken && cachedCaptchaUsable(cfg.deviceId)) opts.captchaToken = currentCaptchaToken(cfg.deviceId);
   try {
     return await pikpakCall(cfg, opts);
   } catch (err) {
@@ -35,7 +35,7 @@ export async function drive(cfg, options) {
 /** user 系接口（user.mypikpak.com）：signin / signup / verification / token 刷新 */
 export async function user(cfg, options) {
   const opts = Object.assign({}, options);
-  if (!opts.captchaToken && cachedCaptchaUsable()) opts.captchaToken = currentCaptchaToken();
+  if (!opts.captchaToken && cachedCaptchaUsable(cfg.deviceId)) opts.captchaToken = currentCaptchaToken(cfg.deviceId);
 
   const call = (extra) => {
     const merged = Object.assign({ host: 'user', deviceId: cfg.deviceId }, opts, extra);

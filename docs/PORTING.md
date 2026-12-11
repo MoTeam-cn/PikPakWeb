@@ -263,6 +263,34 @@ node -e "import('./edge-core/pikpak-core.js').then(async m => {
 前端同样拆分：视图只做布局与状态，业务在 `composables/`（useFeedback / useFileActions / useFileInteraction），
 渲染在 `components/files/`（FileTable / FilesToolbar），样式在 `src/styles/views/*.scss`。
 
+### captcha_token 与 device_id 绑定
+
+实测发现：**token 绑定签发它的 device_id**，换 device 复用会 4002 captcha_invalid。
+所以缓存里同时记录 deviceId，`cachedCaptchaUsable(deviceId)` 校验一致才复用，不一致就重新 init。
+代价是每个新 device 首轮要 init 一次（可接受）；收益是不会出现「用了别的设备的 token 导致登录莫名失败」。
+
+### 上游错误码是下划线写法
+
+真实的 4022 错误是 `{"error":"invalid_account_or_password","error_code":4022}`，
+不是 PikPakWeb 时代的 `invalid account or password`（带空格）。两种写法都已兼容，
+并翻译成 `E_BAD_CREDENTIALS` / status 33。
+
+### 端到端实证（2026-12-11）
+
+用 dev server 打真实上游，冒号后是实际返回：
+
+`@
+POST /api/rpc {"action":"auth.login","params":{"username":"<假邮箱>","password":"<假密码>"}}
+  → HTTP 401
+  → {"ok":false,"error":{"code":"E_BAD_CREDENTIALS","status":33,
+      "upstream":{"error":"invalid_account_or_password","error_code":4022,
+                  "endpoint":"POST https://user.mypikpak.com/v1/auth/signin"}}}
+`@
+
+**能走到「账号或密码错误」，说明 captcha_init 与 signin 的 captcha 校验都已通过**——
+剩下的只是账号本身是否真实。真实账号登录即可成功。
+
+>
 ## 七、前端交互（按用户视角重做）
 
 第一版把「双击进入文件夹」当默认，实际用起来就是「点了没反应」。现在改成文件管理器的常规心智：

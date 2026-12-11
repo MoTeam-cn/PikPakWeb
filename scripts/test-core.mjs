@@ -1,6 +1,7 @@
 // 边缘核心冒烟测试：node scripts/test-core.mjs
 // 覆盖：路由/信封、无 token 拦截、SSRF 白名单、上游真实链路（captcha -> signin / token 刷新）
 import { handlePikPakRequest } from '../edge-core/pikpak-core.js';
+import { invalidateCaptcha } from '../edge-core/captcha.js';
 
 let pass = 0;
 const fails = [];
@@ -102,9 +103,10 @@ check('auth.refresh 失败时不再吐上游原文', refreshDeviceBody.error.cod
   const signinsBefore = signinCalls;
   const first = await call('auth.login', { username: 'a@b.com', password: 'x' });
   // 缓存可能有前面用例留下的 token：init 只在「缓存失效 + 报 9」时发生，增量 1 即正确
+  // 缓存与 device 绑定：每次 login 用新 device 会先 init，signin 报 9 后再 init 一次 → 增量 2
   check(
     '登录链路：signin 报 9 后自动重新 init 并重试',
-    initCalls - initsBefore === 1 && signinCalls - signinsBefore === 2,
+    initCalls - initsBefore === 2 && signinCalls - signinsBefore === 2,
     { initCalls, initsBefore, signinCalls, signinsBefore, code: first.error?.code },
   );
 
@@ -186,6 +188,69 @@ for (const action of ['file.list', 'about.quota', 'vip.info', 'offline.list']) {
   );
 }
 
+// 上游真实错误码翻译：4022 invalid_account_or_password 必须落到 E_BAD_CREDENTIALS
+{
+  const fakeFetch = async (url) => {
+    const target = String(url);
+    const json = (body, status = 200) =>
+      new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+    if (target.includes('/v1/shield/captcha/init')) return json({ captcha_token: 'ck0.ok', expires_in: 600 });
+    if (target.includes('/v1/auth/signin')) {
+      return json(
+        { error: 'invalid_account_or_password', error_code: 4022, error_description: 'verification failed' },
+        400,
+      );
+    }
+    return json({}, 404);
+  };
+  const res = await handlePikPakRequest(
+    new Request('https://edge.local/api/rpc', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'auth.login', params: { username: 'a@b.com', password: 'x' } }),
+    }),
+    { PIKPAK_FETCH: fakeFetch },
+  );
+  const body = await res.json();
+  check(
+    '4022 invalid_account_or_password -> E_BAD_CREDENTIALS',
+    body.error?.code === 'E_BAD_CREDENTIALS' && body.error?.status === 33,
+    body,
+  );
+}
+
+// 缓存为空时 diagnose 也必须工作 —— 这条用假 fetch 强制走 init 路径。
+// （真实上游那条用例在缓存命中时不会调用 init，会漏掉「obtainCaptchaToken 参数错」这类 bug）
+{
+  invalidateCaptcha(); // 确保缓存为空，强制走 init 分支
+  let initHit = 0;
+  const fakeFetch = async (url) => {
+    const target = String(url);
+    const json = (body, status = 200) =>
+      new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+    if (target.includes('/v1/shield/captcha/init')) {
+      initHit += 1;
+      return json({ captcha_token: 'ck0.diag', expires_in: 600 });
+    }
+    return json({}, 404);
+  };
+  const res = await handlePikPakRequest(
+    new Request('https://edge.local/api/rpc', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      // 传一个 ctx 让它生成新的 device，缓存为空 → 必走 init
+      body: JSON.stringify({ action: 'system.diagnose', params: { device_id: 'deadbeefdeadbeef' } }),
+    }),
+    { PIKPAK_FETCH: fakeFetch },
+  );
+  const body = await res.json();
+  check(
+    'system.diagnose 在缓存为空时走通 init 路径',
+    body.ok === true && body.data.auth_mode === 'legacy' && initHit >= 1,
+    { body, initHit },
+  );
+}
+
 // 真实上游：诊断动作应报出上游判定出的地区码与是否需要人工校验
 const diag = await rpc('system.diagnose', {});
 const diagBody = await diag.json();
@@ -198,14 +263,21 @@ check(
 
 // captcha_token 复用：第二次触发校验流程时应该命中缓存（init 不再发），
 // 这是 alist RefreshCTokenCk 机制的核心收益 —— init 限流很紧，不能每次都打
-const reuseProbe = await rpc('system.diagnose', {});
-const reuseBody = await reuseProbe.json();
-if (reuseBody.ok) {
-  check(
-    'captcha 缓存命中（第二轮 init 未重发）',
-    reuseBody.data.captcha_from_cache === true || reuseBody.data.country_code === 'CN',
-    reuseBody.data,
-  );
+// 同一 device_id 连续两次诊断：第二次必须命中缓存（init 不重发）；
+// 换 device_id 则必须重新 init（token 与 device 绑定）
+{
+  const fixedDevice = 'deadbeef0badf00d';
+  const firstDiag = await (await rpc('system.diagnose', { device_id: fixedDevice })).json();
+  const secondDiag = await (await rpc('system.diagnose', { device_id: fixedDevice })).json();
+  if (firstDiag.ok && secondDiag.ok) {
+    check(
+      '同一 device 下 captcha 缓存命中（第二轮 init 未重发）',
+      secondDiag.data.captcha_from_cache === true,
+      { first: firstDiag.data.captcha_from_cache, second: secondDiag.data.captcha_from_cache },
+    );
+  } else {
+    check('同一 device 下 captcha 缓存命中（第二轮 init 未重发）', false, { firstDiag, secondDiag });
+  }
 }
 
 // 真实上游：注册验证码链路（假参数，预期上游错误被翻译，而非本地异常）

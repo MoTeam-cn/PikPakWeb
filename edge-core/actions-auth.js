@@ -56,7 +56,7 @@ export const AUTH_ACTIONS = {
     // 人工过验的 token 含金量更高（review 通过），写进缓存让后续所有请求复用。
     const captcha = params.captcha_token
       ? (() => {
-          storeManualCaptchaToken(String(params.captcha_token));
+          storeManualCaptchaToken(String(params.captcha_token), deviceId);
           return { token: String(params.captcha_token), url: '' };
         })()
       : await obtainCaptchaToken(
@@ -250,8 +250,10 @@ export const AUTH_ACTIONS = {
   'system.diagnose': async (cfg, params, ctx) => {
     const email = params.email || 'diagnose@example.com';
     const diagDevice = ctx.deviceId || cfg.deviceId || newDeviceId();
+    const diagCfg = Object.assign({}, cfg, { deviceId: diagDevice });
     const captcha = await obtainCaptchaToken(
-      Object.assign({}, cfg, { deviceId: diagDevice }),
+      (o) => user(diagCfg, o),
+      diagCfg,
       'POST:/v1/auth/signin',
       buildCaptchaMeta(cfg.captchaMeta, 'signin', email),
       diagDevice,

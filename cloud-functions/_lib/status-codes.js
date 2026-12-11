@@ -1,6 +1,6 @@
 import { PikPakError } from './pikpak-client.js';
 
-function translateUpstream(json, httpStatus, endpoint) {
+export function translateUpstream(json, httpStatus, endpoint) {
   const error = json && json.error;
   const errorCode = json && json.error_code;
   const description = (json && (json.error_description || json.error)) || 'HTTP ' + httpStatus;
@@ -19,7 +19,8 @@ function translateUpstream(json, httpStatus, endpoint) {
   if (errorCode === 16 || error === 'unauthenticated' || error === 'invalid_token') {
     return { __error: new PikPakError('E_TOKEN_INVALID', { status: STATUS.TOKEN_INVALID, httpStatus: 401, upstream }) };
   }
-  if (error === 'invalid account or password') {
+  // 上游实际返回下划线写法 invalid_account_or_password / 4022，同时兼容带空格的历史写法
+  if (error === 'invalid_account_or_password' || error === 'invalid account or password' || errorCode === 4022) {
     return { __error: new PikPakError('E_BAD_CREDENTIALS', { status: STATUS.BAD_CREDENTIALS, httpStatus: 401, upstream }) };
   }
   if (error === 'verification failed') {
