@@ -92,7 +92,7 @@ npm run dev:mock       # 同上端口，登录任意邮箱密码即可，webpack
 
 ```bash
 npm run typecheck      # vue-tsc，0 错误
-npm test               # 离线 7 + 核心真上游 25 + 适配层 10 + 秒传链接 13 = 55 项断言
+npm test               # 离线 9 + 核心真上游 25 + 适配层 10 + 秒传链接 13 = 57 项断言
 npm run build          # 产物在 dist/
 ```
 
