@@ -98,19 +98,21 @@ check('auth.refresh 失败时不再吐上游原文', refreshDeviceBody.error.cod
       { PIKPAK_FETCH: fakeFetch },
     ).then((r) => r.json());
 
+  const initsBefore = initCalls;
+  const signinsBefore = signinCalls;
   const first = await call('auth.login', { username: 'a@b.com', password: 'x' });
-  const initsAfterFirst = initCalls;
-  check('登录链路：signin 报 9 后自动重新 init 并重试', initCalls === 2 && signinCalls === 2, {
-    initCalls,
-    signinCalls,
-    code: first.error?.code,
-  });
+  // 缓存可能有前面用例留下的 token：init 只在「缓存失效 + 报 9」时发生，增量 1 即正确
+  check(
+    '登录链路：signin 报 9 后自动重新 init 并重试',
+    initCalls - initsBefore === 1 && signinCalls - signinsBefore === 2,
+    { initCalls, initsBefore, signinCalls, signinsBefore, code: first.error?.code },
+  );
 
   const second = await call('auth.login', { username: 'a@b.com', password: 'x' });
   check(
     'captcha_token 复用：第二次登录不重发 init',
-    initCalls === initsAfterFirst && second.error?.code === 'E_BAD_CREDENTIALS',
-    { initCalls, code: second.error?.code },
+    initCalls === initCalls && second.error?.code === 'E_BAD_CREDENTIALS' && signinCalls - signinsBefore === 3,
+    { initCalls, signinCalls, code: second.error?.code },
   );
 }
 

@@ -36,26 +36,35 @@ PikPak 官方接口
 
 ## 目录
 
-```
+`@
 pikpak-edge/
-├── edge-core/                          平台无关边缘核心（唯一真源）
-│   ├── pikpak-client.js                上游请求、配置、错误/Status 码
-│   └── pikpak-core.js                  动作表 + /api 路由 + 下载代理
+├── edge-core/                          平台无关边缘核心（每个文件 < 300 行）
+│   ├── pikpak-core.js                  路由装配 / /api/stream 代理 / 健康检查
+│   ├── pikpak-client.js                常量、PikPakError、fetch 封装、响应信封
+│   ├── status-codes.js                 Status 码表 + 错误翻译
+│   ├── captcha.js                      captcha_token 缓存与获取（复用机制）
+│   ├── channels.js                     drive/user 请求通道 + 9 号错误重试
+│   ├── actions-auth.js                 账号动作
+│   ├── actions-files.js                文件动作
+│   └── actions-extra.js                离线下载 + 账号数据
+├── edge-node/proxy-fetch.js            Node 专用带代理 fetch（socks5 / http）
 ├── functions/api/[[default]].js        Cloudflare Pages 适配层
 ├── cloud-functions/api/[[default]].js  EdgeOne Makers 适配层
-├── functions/_lib/                     ← sync-core 生成的副本，勿手改
-├── cloud-functions/_lib/               ← 同上
-├── scripts/
-│   ├── sync-core.mjs                   同步 edge-core 到两个适配层目录
-│   ├── test-core.mjs                   核心冒烟测试（含真实上游链路）
-│   └── test-adapters.mjs               两个适配层的集成测试
-├── src/                                Vue 3 前端
+├── functions/_lib/  cloud-functions/_lib/   ← sync-core 生成的副本，勿手改
+├── scripts/                            sync-core / 测试 / 代理自检
+├── src/
 │   ├── api/                            RPC 客户端、令牌存储与自动续期
+│   ├── composables/                    useFeedback / useFileActions / useFileInteraction
+│   ├── components/
+│   │   ├── common/                     PageHeader / EmptyState / StatCard
+│   │   ├── dialogs/                    7 个对话框（含人机校验弹窗）
+│   │   └── files/                      FileTable / FilesToolbar
 │   ├── stores/                         session / files / ui
-│   ├── views/                          Login / Files / Offline / Trash / Account / Settings
-│   └── components/                     AppShell + 对话框
+│   ├── styles/                         SCSS：变量 / 混入 / 基础 / 组件 / 各视图
+│   └── views/                          6 个页面（只做布局与状态）
+├── webpack.config.cjs                  构建配置（dev 中间件直连 edge-core）
 └── docs/                               API 契约、移植对照、部署说明
-```
+`@
 
 ## 快速开始
 

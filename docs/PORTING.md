@@ -219,6 +219,50 @@ captcha_token 当长寿命凭证：拿到一枚就一直复用（所有请求都
 回归验证用的是假 fetch 计数（`scripts/test-core.mjs`），不受上游限流影响：
 「signin 报 9 → 自动重 init → 重试」与「第二次登录不重发 init」两条断言钉死了这个行为。
 
+## 六点七、captcha/init 被风控的三个真实特征（实测）
+
+同一 IP、同一时刻做 A/B，只有把三个特征全部对齐才能稳定通过：
+
+| 特征 | 错误做法 | 正确做法 | 实测现象 |
+|---|---|---|---|
+| User-Agent | `PikPakWeb (github.com/UallenQbit/PikPakWeb)` | 真实浏览器 UA（Chrome 131） | 原 UA 稳定 409；换 Chrome UA 立即 200 |
+| device_id | 写死 `'0'` | 真实 16 位十六进制随机串 | device 为 0 时更容易被判机器 |
+| 查询参数 | 带 `?client_id=` | captcha/init **不能带**（其余 user 系接口反而需要） | 带 query 409，不带 200 |
+
+复现命令（项目自带）：
+
+`@bash
+npm run proxy:check socks5h://127.0.0.1:10808   # 看出口地区
+# 三次连续 init：第 1 次真请求，第 2/3 次命中缓存
+node -e "import('./edge-core/pikpak-core.js').then(async m => {
+  for (let i = 0; i < 3; i++) {
+    const r = await m.handlePikPakRequest(new Request('https://x/api/rpc', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'system.diagnose', params: {} }),
+    }), {});
+    console.log(await r.text());
+  }
+})"
+`@
+
+## 六点八、模块划分（每个文件 < 300 行）
+
+后端 `edge-core/` 按职责拆分，任一文件独立可读：
+
+| 文件 | 行数 | 职责 |
+|---|---|---|
+| `pikpak-client.js` | 299 | 常量、PikPakError、fetch 封装、响应信封 |
+| `status-codes.js` | 126 | Status 码表 + 中文文案 + 上游错误翻译 |
+| `captcha.js` | 104 | captcha_token 缓存/获取/失效（alist RefreshCTokenCk 机制） |
+| `channels.js` | 69 | drive/user 两条请求通道 + 9 号错误重试 |
+| `actions-auth.js` | 294 | 登录/注册/刷新/资料/诊断/人工 token 回传 |
+| `actions-files.js` | 176 | 列表/详情/建夹/重命名/批量/回收站/秒传 |
+| `actions-extra.js` | 122 | 离线下载 + 容量/会员/邀请 |
+| `pikpak-core.js` | 139 | 路由装配 + /api/stream 代理 + 健康检查 |
+
+前端同样拆分：视图只做布局与状态，业务在 `composables/`（useFeedback / useFileActions / useFileInteraction），
+渲染在 `components/files/`（FileTable / FilesToolbar），样式在 `src/styles/views/*.scss`。
+
 ## 七、前端交互（按用户视角重做）
 
 第一版把「双击进入文件夹」当默认，实际用起来就是「点了没反应」。现在改成文件管理器的常规心智：

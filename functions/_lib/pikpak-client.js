@@ -11,10 +11,27 @@
  * 原始对应关系见 docs/PORTING.md。
  */
 
+import { STATUS, ERROR_MESSAGES } from './status-codes.js';
+
+export { STATUS, ERROR_MESSAGES };
+
 /** PikPak Web 端公开客户端凭据（与 PikPakWeb 一致） */
 export const DEFAULT_CLIENT_ID = 'YNxT9w7GMdWvEOKa';
 export const DEFAULT_CLIENT_SECRET = 'F5hGE9NmC0K2s1J';
-export const DEFAULT_USER_AGENT = 'PikPakWeb (github.com/UallenQbit/PikPakWeb)';
+/**
+ * 默认 UA 用真实浏览器形态。
+ * 实测：'PikPakWeb (...)' 这类自报家门的 UA 会被上游风控直接标记 —— 同一 IP 同一时刻，
+ * 换 Chrome UA 立即放行，换回原 UA 立即 409。
+ */
+export const DEFAULT_USER_AGENT =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+/**
+ * 刷新令牌专用 UA：上游对「浏览器 UA + client_secret」的组合回 403
+ * permission_denied（"Do Not Save Your client_secret in browser"），
+ * 客户端形态 UA 才放行。
+ */
+export const APP_USER_AGENT = 'PikPak/1.44.1 (Android; Android 13; Xiaomi 2201123G)';
 
 /** 上游主机 */
 export const HOSTS = {
@@ -33,67 +50,11 @@ export const PROXY_ALLOWED_SUFFIXES = [
  * 原 PikPakWeb 的 Status 数字表，保留以对齐移植前后的行为。
  * 新代码优先使用 code（语义化），status 作为向后兼容字段。
  */
-export const STATUS = {
-  OK: 0,
-  LOGIN_FAILED: 7,
-  PARAM_MISSING: 18,
-  BAD_CREDENTIALS: 33,
-  CAPTCHA_FAILED: 44,
-  TOKEN_INVALID: 48,
-  SMS_FAILED: 51,
-  OFFLINE_FAILED: 58,
-  DATA_ANOMALY: 72,
-  RATE_LIMITED: 151,
-  VERIFY_CODE_WRONG: 152,
-  VERIFY_FAILED: 153,
-  ACCOUNT_NOT_FOUND: 156,
-  CREATE_FOLDER_FAILED: 157,
-  RENAME_FAILED: 158,
-  ACTIVATE_FAILED: 161,
-  ACTIVATE_CODE_INVALID: 162,
-  ACTIVATE_CODE_REUSED: 163,
-  OFFLINE_DELETE_FAILED: 164,
-  VIP_READ_FAILED: 175,
-  DATA_READ_FAILED: 183,
-  LIST_FAILED: 189,
-  OPERATION_FAILED: 265,
-};
 
 /** 错误码 → 面向用户的中文提示（前端直接复用） */
-export const ERROR_MESSAGES = {
-  E_PARAM_MISSING: '缺少必要参数',
-  E_TOKEN_INVALID: '登录状态已失效，请重新登录',
-  E_BAD_CREDENTIALS: '账号或密码错误',
-  E_ACCOUNT_NOT_FOUND: '账号不存在',
-  E_CAPTCHA: '人机校验失败，请重试',
-  E_RATE_LIMITED: '请求过于频繁，请稍后再试',
-  E_VERIFY_CODE_WRONG: '验证码错误',
-  E_VERIFY_FAILED: '验证码校验失败',
-  E_LOGIN_FAILED: '登录失败',
-  E_UPSTREAM: '上游接口返回错误',
-  E_UPSTREAM_UNAVAILABLE: '上游接口暂时不可用',
-  E_NETWORK: '网络请求失败',
-  E_UNKNOWN_ACTION: '未知操作',
-  E_BAD_REQUEST: '请求格式错误',
-  E_NOT_ALLOWED: '目标地址不在允许范围内',
-  E_FORBIDDEN: '拒绝访问',
-  E_CREATE_FOLDER_FAILED: '创建文件夹失败',
-  E_RENAME_FAILED: '重命名失败',
-  E_OFFLINE_FAILED: '无法添加离线任务',
-  E_OFFLINE_DELETE_FAILED: '删除任务失败',
-  E_OPERATION_FAILED: '操作失败',
-  E_ACTIVATE_FAILED: '会员兑换失败',
-  E_ACTIVATE_CODE_INVALID: '会员码无效',
-  E_ACTIVATE_CODE_REUSED: '该会员码已被使用',
-  E_VIP_READ_FAILED: '会员信息读取失败',
-  E_LIST_FAILED: '列表获取失败',
-  E_DATA_READ_FAILED: '数据读取失败',
-  E_FILE_NOT_FOUND: '文件不存在或无法导入',
-  E_REFRESH_REJECTED: '刷新令牌已失效（可能已被轮换、或来自其它客户端/设备），请重新登录',
-  E_CAPTCHA_REQUIRED: '上游要求完成人机校验，请在浏览器中通过校验后重试',
-};
 
 /** 统一业务异常 */
+
 export class PikPakError extends Error {
   constructor(code, options = {}) {
     super(options.message || ERROR_MESSAGES[code] || code);
@@ -130,28 +91,6 @@ export function newDeviceId() {
 }
 
 /** 从环境变量读配置；env 在 Cloudflare / EdgeOne 都是普通对象 */
-export function resolveConfig(env) {
-  const e = env || {};
-  const timeoutMs = Number(e.PIKPAK_TIMEOUT_MS || 20000);
-  return {
-    clientId: e.PIKPAK_CLIENT_ID || DEFAULT_CLIENT_ID,
-    clientSecret: e.PIKPAK_CLIENT_SECRET || DEFAULT_CLIENT_SECRET,
-    userAgent: e.PIKPAK_USER_AGENT || DEFAULT_USER_AGENT,
-    timeoutMs: Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 20000,
-    proxyDownload: String(e.PIKPAK_PROXY_DOWNLOAD || '1') !== '0',
-    // legacy：与 PikPakWeb 的 PHP 请求逐字段一致（默认，最忠实）
-    // strict：alist 形态（signin 带 client_secret、全程带 x-device-id），为刷新链路准备
-    authMode: String(e.PIKPAK_AUTH_MODE || 'legacy') === 'strict' ? 'strict' : 'legacy',
-    // 上游对 signin 的 captcha 要求 meta 键为 username（用 email 会被直接指出 key 不匹配，已实测）
-    // email      -> 与 PikPakWeb 完全一致的旧写法
-    // username   -> 上游明确要求的写法（默认）
-    // both       -> 两个键都带上
-    captchaMeta: ['email', 'both'].includes(String(e.PIKPAK_CAPTCHA_META || '')) ? String(e.PIKPAK_CAPTCHA_META) : 'username',
-    // 人工过校验后的回跳地址；留空则用当前站点 origin + /captcha-callback
-    captchaRedirectUri: e.PIKPAK_CAPTCHA_REDIRECT_URI || '',
-    fetchImpl: e.PIKPAK_FETCH || globalThis.fetch.bind(globalThis),
-  };
-}
 
 function buildUrl(host, path, query) {
   const base = HOSTS[host] || host;
@@ -223,6 +162,39 @@ export async function pikpakFetch(cfg, options) {
     endpoint: init.method + ' ' + url.split('?')[0],
   };
 }
+
+/** 把上游错误体翻译成统一异常 */
+
+
+/** 从环境变量读配置；env 在 Cloudflare / EdgeOne 都是普通对象 */
+export function resolveConfig(env) {
+  const e = env || {};
+  const timeoutMs = Number(e.PIKPAK_TIMEOUT_MS || 20000);
+  return {
+    clientId: e.PIKPAK_CLIENT_ID || DEFAULT_CLIENT_ID,
+    clientSecret: e.PIKPAK_CLIENT_SECRET || DEFAULT_CLIENT_SECRET,
+    userAgent: e.PIKPAK_USER_AGENT || DEFAULT_USER_AGENT,
+    timeoutMs: Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 20000,
+    proxyDownload: String(e.PIKPAK_PROXY_DOWNLOAD || '1') !== '0',
+    // legacy：与 PikPakWeb 的 PHP 请求逐字段一致（默认，最忠实）
+    // strict：alist 形态（signin 带 client_secret、全程带 x-device-id），为刷新链路准备
+    authMode: String(e.PIKPAK_AUTH_MODE || 'legacy') === 'strict' ? 'strict' : 'legacy',
+    // 上游对 signin 的 captcha 要求 meta 键为 username（用 email 会被直接指出 key 不匹配，已实测）
+    // email      -> 与 PikPakWeb 完全一致的旧写法
+    // username   -> 上游明确要求的写法（默认）
+    // both       -> 两个键都带上
+    captchaMeta: ['email', 'both'].includes(String(e.PIKPAK_CAPTCHA_META || '')) ? String(e.PIKPAK_CAPTCHA_META) : 'username',
+    // 人工过校验后的回跳地址；留空则用当前站点 origin + /captcha-callback
+    captchaRedirectUri: e.PIKPAK_CAPTCHA_REDIRECT_URI || '',
+    fetchImpl: e.PIKPAK_FETCH || globalThis.fetch.bind(globalThis),
+  };
+}
+
+
+/**
+ * 发起一次 PikPak 上游请求。
+ * @returns {Promise<{httpStatus:number, json:any, text:string}>}
+ */
 
 /** 把上游错误体翻译成统一异常 */
 function translateUpstream(json, httpStatus, endpoint) {
@@ -323,3 +295,4 @@ export function fail(err) {
   const httpStatus = error.httpStatus || 400;
   return jsonResponse({ ok: false, error: error.toJSON() }, httpStatus);
 }
+
