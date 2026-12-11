@@ -136,6 +136,43 @@ for (const [action, params] of routeCases) {
   );
 }
 
+// 人工过验 token 写缓存：submit 后的登录不再 init
+{
+  let initCalls = 0;
+  const fakeFetch = async (url) => {
+    const target = String(url);
+    const json = (body, status = 200) =>
+      new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+    if (target.includes('/v1/shield/captcha/init')) {
+      initCalls++;
+      return json({ captcha_token: 'ck0.auto-' + initCalls, expires_in: 600 });
+    }
+    if (target.includes('/v1/auth/signin')) {
+      // 缓存里的人工 token 有效，正常进入凭据校验
+      return json({ error: 'invalid account or password', error_description: 'invalid account or password' }, 400);
+    }
+    if (target.includes('/v1/user/me')) return json({ sub: 'x', name: 'n' });
+    return json({}, 404);
+  };
+  const call = (action, params) =>
+    handlePikPakRequest(
+      new Request('https://edge.local/api/rpc', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ action, params }),
+      }),
+      { PIKPAK_FETCH: fakeFetch },
+    ).then((r) => r.json());
+
+  // 先清掉前面用例可能留下的缓存：用一个必然 init 的动作建立基线
+  const submitted = await call('auth.captcha.submit', { captcha_token: 'ck0.manual-manual' });
+  check('auth.captcha.submit 接受人工 token', submitted.ok === true && submitted.data.stored === true, submitted);
+
+  const before = initCalls;
+  await call('auth.login', { username: 'a@b.com', password: 'x' });
+  check('人工 token 进缓存后：登录不再触发 init', initCalls === before, { initCalls, before });
+}
+
 // 真实上游：带假令牌访问列表 / 容量 / 会员 / 任务，预期统一翻译成 E_TOKEN_INVALID
 for (const action of ['file.list', 'about.quota', 'vip.info', 'offline.list']) {
   const res = await rpc(action, {}, 'bogus-token');

@@ -66,6 +66,7 @@ x-device-id: <device_id>              // 登录返回后必须一直带，PikPak
 | `auth.verification.verify` | `verification_id`, `verification_code` | `verification_token` |
 | `auth.signup` | `email`, `password`, `verification_token` | `access_token`, `refresh_token`, `expires_in`, `sub` |
 | `auth.me` | — | `sub`, `name`, `email`, `picture`, `level` |
+| `auth.captcha.submit` | `captcha_token` | `stored`, `expires_in`（人工过验后回传 token 进缓存，全站复用；不需要登录态） |
 
 ### 文件
 

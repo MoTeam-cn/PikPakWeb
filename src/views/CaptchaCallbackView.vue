@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { NAlert, NButton, NIcon, NInput, useMessage } from 'naive-ui';
+import { api } from '@/api/client';
 import { CheckmarkCircleOutline } from '@vicons/ionicons5';
 
 /**
@@ -26,13 +27,19 @@ const queryToken = computed(() => {
   return Array.isArray(raw) ? String(raw[0] || '') : String(raw || '');
 });
 
-onMounted(() => {
+onMounted(async () => {
   token.value = queryToken.value;
   if (!token.value) return;
   try {
     localStorage.setItem(TOKEN_KEY, token.value);
   } catch {
     /* 忽略 */
+  }
+  // 写进边缘侧缓存：之后所有请求复用这枚 token，不再触发 init（init 限流很紧）
+  try {
+    await api.submitCaptcha(token.value);
+  } catch {
+    /* 边缘侧写失败不影响本地兜底（localStorage 仍在） */
   }
   if (embedded) {
     try {
@@ -66,10 +73,10 @@ function back() {
       </div>
 
       <n-alert v-if="token && embedded" type="success" :bordered="false">
-        校验已通过，正在自动回传，可以直接关闭这个窗口。
+        校验已通过，token 已回传并缓存，可以直接关闭这个窗口。
       </n-alert>
       <n-alert v-else-if="token" type="success" :bordered="false">
-        已捕获 captcha_token，回到登录页即可直接登录。
+        已捕获 captcha_token 并缓存，回到登录页即可直接登录。
       </n-alert>
       <n-alert v-else type="warning" :bordered="false">
         地址里没有 captcha_token。请确认校验已通过，且回跳地址带了参数。

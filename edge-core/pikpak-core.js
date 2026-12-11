@@ -129,6 +129,16 @@ function resolveRedirectUri(cfg) {
  */
 const captchaCache = { token: '', expiresAt: 0 };
 
+/** 人工过验后回传的 token 按多久计（上游未明确给出；30 分钟，过期后走 9 号重建） */
+const MANUAL_TOKEN_TTL_MS = 30 * 60 * 1000;
+
+/** 把人工过验得到的 token 写进缓存（/captcha-callback 与登录弹窗回传都会调用） */
+export function storeManualCaptchaToken(token) {
+  if (!token) return;
+  captchaCache.token = String(token);
+  captchaCache.expiresAt = Date.now() + MANUAL_TOKEN_TTL_MS;
+}
+
 /** 缓存里的 token 是否可用（留 30 秒余量） */
 function cachedCaptchaUsable() {
   if (!captchaCache.token) return false;
@@ -190,9 +200,13 @@ export const ACTIONS = {
     const strict = cfg.authMode === 'strict';
     const deviceId = strict ? (ctx && ctx.deviceId) || params.device_id || newDeviceId() : '';
     const localCfg = Object.assign({}, cfg, { deviceId });
-    // 上游风控要求人工过校验时，允许前端把拿到的 captcha_token 回填，跳过 init
+    // 上游风控要求人工过校验时，允许前端把拿到的 captcha_token 回填，跳过 init。
+    // 人工过验的 token 含金量更高（review 通过），写进缓存让后续所有请求复用。
     const captcha = params.captcha_token
-      ? { token: String(params.captcha_token), url: '' }
+      ? (() => {
+          storeManualCaptchaToken(String(params.captcha_token));
+          return { token: String(params.captcha_token), url: '' };
+        })()
       : await obtainCaptchaToken(
           localCfg,
           'POST:/v1/auth/signin',
@@ -362,6 +376,16 @@ export const ACTIONS = {
 
   /** 当前账号资料 */
   'auth.me': async (cfg, params, ctx) => fetchProfile(cfg, requireToken(ctx)),
+
+  /**
+   * 人工过验后回传 captcha_token：写进缓存，后续所有请求复用（不再 init）。
+   * /captcha-callback 页在拿到 token 后调用；不需要登录态。
+   */
+  'auth.captcha.submit': async (cfg, params) => {
+    const token = requireParam(params, 'captcha_token');
+    storeManualCaptchaToken(token);
+    return { stored: true, expires_in: Math.round(MANUAL_TOKEN_TTL_MS / 1000) };
+  },
 
   /**
    * 诊断：不打账号接口，只做一次 captcha init，把上游判定出的信息摊开。

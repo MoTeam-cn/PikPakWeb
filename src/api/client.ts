@@ -269,6 +269,9 @@ export const api = {
 
   /** 环境诊断：不碰账号数据，看上游怎么判定当前出口 */
   diagnose: () => rpc<import('./types').DiagnoseResult>('system.diagnose', {}),
+
+  /** 人工过验后回传 captcha_token，写进边缘侧缓存供所有请求复用 */
+  submitCaptcha: (captchaToken: string) => rpc<{ stored: boolean }>('auth.captcha.submit', { captcha_token: captchaToken }),
 };
 
 /** 直链走边缘代理（可选），避免跨域与防盗链 */

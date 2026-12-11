@@ -106,6 +106,12 @@ async function onCaptchaResolved(value: string) {
   captchaFromCallback.value = true;
   captchaDialog.value = false;
   loginError.value = '';
+  // 写进边缘侧缓存：人工过验的 token 全站复用
+  try {
+    await api.submitCaptcha(value);
+  } catch {
+    /* 失败不阻断登录 */
+  }
   await submitLogin();
 }
 

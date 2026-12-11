@@ -212,6 +212,10 @@ captcha_token 当长寿命凭证：拿到一枚就一直复用（所有请求都
    调用方传入的 `captchaAction` / `captchaMeta` 重放上下文）；
 4. `error_code 10`（操作频繁）不重试，直接抛 `E_RATE_LIMITED`——重试只会更糟。
 
+人工过验的 token（`/captcha-callback` 回传 / 登录弹窗回传）也走同一缓存：
+边缘侧新增 `auth.captcha.submit` 动作把它写进 `captchaCache`（TTL 30 分钟，过期走 9 号重建），
+之后所有登录/注册/请求都复用这枚 token —— **人工验一次，全站受益**。
+
 回归验证用的是假 fetch 计数（`scripts/test-core.mjs`），不受上游限流影响：
 「signin 报 9 → 自动重 init → 重试」与「第二次登录不重发 init」两条断言钉死了这个行为。
 
