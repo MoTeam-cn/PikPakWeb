@@ -8,6 +8,9 @@
 - 登录前置：应用内嵌人机校验弹窗（校验页 iframe + 自动回传 token）
 - 状态：**第一轮移植完成** —— 登录/注册、文件浏览、批量操作、回收站、离线下载、秒传、容量、会员、邀请全部打通
 - 预览与下载：视频 / 音频 / 图片 / PDF / DOCX / XLSX / 文本 / ZIP 各有真实渲染器；下载弹窗先确认「获取成功」，再让用户选本站代理 / 域名直链 / IP 直链
+- 交互：桌面单击选中、双击打开文件夹 / 预览文件；触屏单击直接打开；行内「更多」和右键菜单都带「导出秒传链接」
+- 秒传链接：列表里选文件导出成一条 `pikpak-edge://import?hash=…&size=…&name=…`，对方在「秒传导入」里整段粘贴即可，不用再分开填三个框
+- 图标与移动端：官方 PikPak 图标生成 favicon / apple-touch / maskable 与 `site.webmanifest`；≤720px 收起页头副信息、表格切紧凑列、页面头换行，手机上一屏能完成浏览 / 预览 / 导入导出
 
 ## 架构
 
@@ -38,6 +41,8 @@ PikPak 官方接口
    全部动态 `import()`，首屏包不背这些体积；Office / 压缩包超过 48 / 64 MB 不做解析，直接引导下载。
 6. **下载源可选**：代理（`/api/stream`，保留 Range 与文件名）、域名直链（`web_content_link` 原样）、IP 直链（DoH 解析 IPv4 后替换 host），
    选择记进本地 prefs，下次沿用；代理关闭或解析不到 IP 时对应项禁用并写明原因。
+7. **秒传链接是一条可转发的文本**：导出时带上 gcid、字节大小、文件名；导入端只读一个文本框，能识别本站链接、带同名参数的 http(s) 链接、
+   JSON、`hash|size|name` 和 `hash size name`，也能把 `1.5GB` 换算成字节；解析和校验都在前端完成（`src/utils/hashLink.ts`）。
 
 ## 目录
 
@@ -59,10 +64,10 @@ pikpak-edge/
 ├── scripts/                            sync-core / 测试 / 代理自检
 ├── src/
 │   ├── api/                            RPC 客户端、令牌存储与自动续期
-│   ├── composables/                    useFeedback / useFileActions / useFileInteraction
+│   ├── composables/                    useFeedback / useFileActions / useFileInteraction / useMediaQuery / useTableHeight
 │   ├── components/
 │   │   ├── common/                     PageHeader / EmptyState / StatCard
-│   │   ├── dialogs/                    对话框（下载源、人机校验等）
+│   │   ├── dialogs/                    对话框（下载源、秒传导出/导入、人机校验等）
 │   │   ├── preview/                    预览外壳 + 按格式的具体渲染器
 │   │   └── files/                      FileTable / FilesToolbar
 │   ├── stores/                         session / files / ui
@@ -85,7 +90,7 @@ npm run dev:mock       # 同上端口，登录任意邮箱密码即可，webpack
 
 ```bash
 npm run typecheck      # vue-tsc，0 错误
-npm test               # 离线 7 + 核心真上游 24 + 适配层 10 = 41 项断言
+npm test               # 离线 7 + 核心真上游 24 + 适配层 10 + 秒传链接 13 = 54 项断言
 npm run build          # 产物在 dist/
 ```
 

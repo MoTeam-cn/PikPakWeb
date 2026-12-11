@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue';
-import { NButton, NFlex, NForm, NFormItem, NInput, NModal, NText } from 'naive-ui';
+import { computed, nextTick, ref, watch } from 'vue';
+import { NButton, NFlex, NInput, NModal } from 'naive-ui';
+import { parseHashLink } from '@/utils/hashLink';
+import { formatBytes } from '@/utils/format';
 
 export interface HashPayload {
   name: string;
@@ -14,21 +16,23 @@ const emit = defineEmits<{
   (event: 'submit', payload: HashPayload): void;
 }>();
 
-const form = ref<HashPayload>({ name: '', size: '', hash: '' });
+const raw = ref('');
+const input = ref<InstanceType<typeof NInput> | null>(null);
+const parsed = computed(() => parseHashLink(raw.value));
 
 watch(
   () => props.show,
   (visible) => {
-    if (visible) form.value = { name: '', size: '', hash: '' };
+    if (!visible) return;
+    raw.value = '';
+    void nextTick(() => input.value?.focus());
   },
 );
 
 function submit() {
-  const name = form.value.name.trim();
-  const size = form.value.size.trim();
-  const hash = form.value.hash.trim().toUpperCase();
-  if (!name || !size || !hash) return;
-  emit('submit', { name, size, hash });
+  const result = parsed.value;
+  if (!result.ok) return;
+  emit('submit', result.value);
 }
 </script>
 
@@ -36,30 +40,131 @@ function submit() {
   <n-modal
     :show="props.show"
     preset="card"
-    title="秒传导入（特征码）"
-    style="width: 520px"
+    title="秒传导入"
+    style="width: min(560px, calc(100vw - 24px))"
     @update:show="emit('update:show', $event)"
   >
-    <n-form label-placement="top" @submit.prevent="submit">
-      <n-form-item label="保存到">
-        <n-text depth="3">{{ props.folderName || '我的文件' }}</n-text>
-      </n-form-item>
-      <n-form-item label="文件名（含扩展名）">
-        <n-input v-model:value="form.name" placeholder="例如：某部电影.mp4" />
-      </n-form-item>
-      <n-form-item label="文件大小（字节）">
-        <n-input v-model:value="form.size" placeholder="例如：1073741824" />
-      </n-form-item>
-      <n-form-item label="Gcid（SHA1 特征码）">
-        <n-input v-model:value="form.hash" placeholder="40 位十六进制" />
-      </n-form-item>
-      <n-text depth="3" style="font-size: 12px">上游存在同 hash 文件时会立即完成，不消耗流量。</n-text>
-    </n-form>
+    <div class="import-body">
+      <p class="import-hint">
+        粘贴整段秒传链接即可，不用再分别填文件名、大小和特征码。也识别「特征码 + 大小 + 文件名」的一行文本。
+      </p>
+
+      <n-input
+        ref="input"
+        v-model:value="raw"
+        type="textarea"
+        :rows="3"
+        class="raw-input"
+        placeholder="pikpak-edge://import?hash=…&size=…&name=…"
+      />
+
+      <div v-if="raw.trim()" class="parsed" :class="{ 'parsed--bad': !parsed.ok }">
+        <template v-if="parsed.ok">
+          <div class="parsed-row">
+            <span class="parsed-label">文件</span>
+            <span class="parsed-value" :title="parsed.value.name">{{ parsed.value.name }}</span>
+          </div>
+          <div class="parsed-row">
+            <span class="parsed-label">大小</span>
+            <span class="parsed-value mono">{{ formatBytes(parsed.value.size) }}</span>
+          </div>
+          <div class="parsed-row">
+            <span class="parsed-label">特征码</span>
+            <span class="parsed-value mono parsed-hash">{{ parsed.value.hash }}</span>
+          </div>
+        </template>
+        <p v-else class="parsed-error">{{ parsed.error }}</p>
+      </div>
+
+      <p class="save-to">
+        保存到 <span>{{ props.folderName || '我的文件' }}</span>
+      </p>
+    </div>
+
     <template #footer>
       <n-flex justify="end" :size="8">
         <n-button :disabled="props.loading" @click="emit('update:show', false)">取消</n-button>
-        <n-button type="primary" :loading="props.loading" @click="submit">导入</n-button>
+        <n-button type="primary" :loading="props.loading" :disabled="!parsed.ok" @click="submit">导入</n-button>
       </n-flex>
     </template>
   </n-modal>
 </template>
+
+<style scoped lang="scss">
+.import-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.import-hint {
+  margin: 0;
+  color: var(--app-text-3);
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+.raw-input :deep(textarea) {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.65;
+}
+
+.parsed {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 9px 10px;
+  border: 1px solid var(--app-border-soft);
+  border-radius: 6px;
+  background: var(--app-surface-muted);
+}
+
+.parsed--bad {
+  border-color: color-mix(in srgb, var(--app-error, #d03050) 34%, transparent);
+  background: color-mix(in srgb, var(--app-error, #d03050) 6%, var(--app-surface));
+}
+
+.parsed-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.parsed-label {
+  flex: 0 0 40px;
+  color: var(--app-text-3);
+}
+
+.parsed-value {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.parsed-hash {
+  font-size: 11px;
+  color: var(--app-text-2);
+}
+
+.parsed-error {
+  margin: 0;
+  color: var(--app-error, #d03050);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.save-to {
+  margin: 0;
+  color: var(--app-text-3);
+  font-size: 11.5px;
+}
+
+.save-to span {
+  color: var(--app-text-2);
+}
+</style>

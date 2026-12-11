@@ -85,6 +85,22 @@ x-device-id: <device_id>              // 登录返回后必须一直带，PikPak
 `order` 上游只接受整型枚举（传字符串会 400，已实测），核心仅在这个参数是纯数字时才透传；
 默认不传，排序由前端在当前页内完成。
 
+#### 秒传链接
+
+`file.importByHash` 只接收拆开的三个字段，站内把它封装成一条可转发的文本，格式固定为：
+
+```
+pikpak-edge://import?hash=<40位Gcid>&size=<字节数>&name=<URL 编码的文件名>
+```
+
+- 导出：`file.list` 的行通常不带 `hash`，需要时逐条 `file.detail` 取；目录不导出。多选只导出文件，链接列表一起复制。
+- 导入：`src/utils/hashLink.ts` 的 `parseHashLink()` 校验 40 位十六进制、正整数大小和非空文件名，再把 `{ name, size, hash }`
+  交给 `file.importByHash`（`parent_id` 用当前目录）。`size` 始终换算成十进制字节数，上游不接受 `1.5GB` 这种写法。
+- 兼容输入：任意带 `hash/gcid/sha1`、`size/file_size/length/bytes`、`name/file_name/filename` 查询参数的 http(s) 链接、
+  JSON 对象、`hash|size|name` 竖线格式和 `hash size name` 空格格式；文件名里的中文和空格会原样还原。
+- mock：`scripts/mock-fetch.mjs` 给每个 `drive#file` 填 40 位 `hash`，并按 `upload_type === 'UPLOAD_TYPE_RESUMABLE'` 返回
+  `UPLOAD_TYPE_UNKNOWN` 的导入结果，方便离线验收导出/导入闭环。
+
 ### 离线下载
 
 | action | params | data |

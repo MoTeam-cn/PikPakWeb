@@ -66,6 +66,9 @@ export const useUiStore = defineStore('ui', () => {
     isDark,
     (dark) => {
       document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+      // 手机浏览器地址栏/状态栏跟着主题走，避免深色页面配一条白边
+      const meta = document.querySelector('meta[name="theme-color"]');
+      if (meta) meta.setAttribute('content', dark ? '#08090c' : '#f7f7f8');
     },
     { immediate: true },
   );

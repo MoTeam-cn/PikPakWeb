@@ -15,7 +15,7 @@ import {
   NTooltip,
   useMessage,
 } from 'naive-ui';
-import { CloudOutline, MoonOutline, SunnyOutline } from '@vicons/ionicons5';
+import { MoonOutline, SunnyOutline } from '@vicons/ionicons5';
 import { ApiError, api } from '@/api/client';
 import CaptchaDialog from '@/components/dialogs/CaptchaDialog.vue';
 import { useSessionStore } from '@/stores/session';
@@ -185,7 +185,7 @@ async function submitSignup() {
   <div class="login-page">
     <section class="login-card">
       <header class="login-brand">
-        <span class="brand-mark"><n-icon :size="15"><cloud-outline /></n-icon></span>
+        <img class="brand-mark" src="/icon-192.png" alt="" width="18" height="18" />
         <strong class="brand-name">PikPak Edge</strong>
         <span class="brand-tag mono">非官方</span>
         <span class="grow" />
@@ -342,12 +342,11 @@ async function submitSignup() {
   gap: 9px;
 }
 
-/* 标志直接是白色图形，不套方块底 */
 .brand-mark {
-  display: inline-flex;
-  align-items: center;
-  color: var(--app-text);
   flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
 }
 
 .brand-name {

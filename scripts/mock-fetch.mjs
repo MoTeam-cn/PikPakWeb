@@ -9,6 +9,15 @@ const iso = (offsetMs) => new Date(now - offsetMs).toISOString();
 
 let folderSeq = 0;
 
+/** 演示用 gcid：真实 SHA1 需要上游数据，这里只保证 40 位十六进制且每个文件稳定不同 */
+function demoHash(seed) {
+  let out = '';
+  for (let i = 0; i < 40; i += 1) {
+    out += ((seed.charCodeAt(i % seed.length) * 7 + i * 11) % 16).toString(16);
+  }
+  return out.toUpperCase();
+}
+
 function files(parentId) {
   const base = [
     { id: 'f-movies', kind: 'drive#folder', name: '电影', parent_id: '', size: '0', modified_time: iso(86400000 * 3) },
@@ -33,6 +42,9 @@ function files(parentId) {
     { id: 'root3', kind: 'drive#file', name: '素材包.zip', parent_id: '', size: String(60297), modified_time: iso(420000), file_extension: 'zip', phase: 'PHASE_TYPE_COMPLETE', web_content_link: '/demo/archive.zip' },
   ];
   const all = base.concat(media).concat(standalone);
+  for (const file of all) {
+    if (file.kind === 'drive#file' && !file.hash) file.hash = demoHash(file.id);
+  }
   return all.filter((f) => (f.parent_id || '') === (parentId || ''));
 }
 
@@ -80,6 +92,20 @@ export function createMockFetch() {
       return json({ kind: 'drive#fileList', files: files(parent), next_page_token: '' });
     }
     if (path.endsWith('/drive/v1/files') && method === 'POST') {
+      // 秒传：上游命中 hash 时直接回 UPLOAD_TYPE_UNKNOWN + file，不会给上传地址
+      if (body.upload_type === 'UPLOAD_TYPE_RESUMABLE') {
+        return json({
+          upload_type: 'UPLOAD_TYPE_UNKNOWN',
+          file: {
+            id: 'hash-' + Date.now(),
+            kind: 'drive#file',
+            name: body.name,
+            size: body.size,
+            hash: body.hash,
+            parent_id: body.parent_id || '',
+          },
+        });
+      }
       const isFolder = body.kind === 'drive#folder';
       if (isFolder) folderSeq += 1;
       return json({

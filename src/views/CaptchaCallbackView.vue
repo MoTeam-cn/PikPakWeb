@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { NButton, NCard, NFlex, NIcon, NInput, NResult, useMessage } from 'naive-ui';
-import { CloudOutline } from '@vicons/ionicons5';
+import { NButton, NCard, NFlex, NInput, NResult, useMessage } from 'naive-ui';
 import { api } from '@/api/client';
 
 /**
@@ -67,7 +66,7 @@ function back() {
   <div class="auth-page">
     <n-card class="auth-card" size="small">
       <div class="auth-brand">
-        <span class="brand-mark"><n-icon :size="14"><cloud-outline /></n-icon></span>
+        <img class="brand-mark" src="/icon-192.png" alt="" width="18" height="18" />
         <strong class="brand-name">PikPak Edge</strong>
         <span class="faint">人机校验</span>
       </div>
@@ -124,13 +123,9 @@ function back() {
 }
 
 .brand-mark {
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 6px;
-  border: 1px solid var(--app-brand);
-  color: var(--app-brand);
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
   flex: none;
 }
 

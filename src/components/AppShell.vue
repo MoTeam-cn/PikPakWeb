@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted } from 'vue';
 import { RouterView, useRoute, useRouter } from 'vue-router';
 import { NButton, NDropdown, NIcon, NMenu, NTag, NTooltip, useMessage, type DropdownOption, type MenuOption } from 'naive-ui';
-import { ChevronDownOutline, CloudOutline, MoonOutline, SunnyOutline } from '@vicons/ionicons5';
+import { ChevronDownOutline, MoonOutline, SunnyOutline } from '@vicons/ionicons5';
 import { onAuthExpired } from '@/api/client';
 import { useFilesStore } from '@/stores/files';
 import { useSessionStore } from '@/stores/session';
@@ -81,7 +81,7 @@ onBeforeUnmount(offAuthExpired);
   <div class="app-shell">
     <header class="app-header">
       <div class="app-header-row">
-        <span class="brand-mark"><n-icon :size="20"><cloud-outline /></n-icon></span>
+        <img class="brand-mark" src="/icon-192.png" alt="" width="22" height="22" />
         <strong class="brand-name">PikPak Edge</strong>
         <span class="brand-tag mono">非官方</span>
 
@@ -168,9 +168,10 @@ onBeforeUnmount(offAuthExpired);
 }
 
 .brand-mark {
-  display: inline-flex;
-  align-items: center;
-  color: var(--app-text);
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
 }
 
 .brand-name {
@@ -279,7 +280,60 @@ onBeforeUnmount(offAuthExpired);
   }
 
   .app-main {
-    padding: 10px 10px 0;
+    padding: 10px 10px calc(10px + env(safe-area-inset-bottom));
+  }
+}
+
+/* 窄屏把导航压进一屏：默认 20px 内边距会让「设置」溢出 */
+@media (max-width: 480px) {
+  .app-header-nav :deep(.n-menu) {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .app-header-nav :deep(.n-menu-item-content) {
+    padding: 0 11px !important;
+  }
+
+  .app-header-nav :deep(.n-menu-item-content-header) {
+    font-size: 12.5px;
+  }
+
+  .app-header-row {
+    padding-left: max(10px, env(safe-area-inset-left));
+    padding-right: max(10px, env(safe-area-inset-right));
+  }
+}
+
+/* 320px 的老机型：5 个导航项按 11px 内边距会溢出 9px，再收一档 */
+@media (max-width: 360px) {
+  .app-header-row {
+    gap: 5px;
+  }
+
+  .brand-name {
+    font-size: 14px;
+  }
+
+  .user-chip {
+    padding: 3px 4px;
+    font-size: 12px;
+    min-width: 0;
+  }
+
+  .user-name {
+    max-width: 72px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .app-header-nav :deep(.n-menu-item-content) {
+    padding: 0 7px !important;
+  }
+
+  .app-header-nav :deep(.n-menu-item-content-header) {
+    font-size: 12px;
   }
 }
 </style>

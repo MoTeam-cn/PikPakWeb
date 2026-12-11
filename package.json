@@ -13,7 +13,7 @@
     "sync:core": "node scripts/sync-core.mjs",
     "test:core": "node scripts/test-core.mjs",
     "test:adapters": "node scripts/test-adapters.mjs",
-    "test": "node scripts/test-offline.mjs && node scripts/test-core.mjs && node scripts/test-adapters.mjs",
+    "test": "node scripts/test-offline.mjs && node scripts/test-core.mjs && node scripts/test-adapters.mjs && node scripts/test-hash-link.mjs",
     "deploy:edgeone": "npm run sync:core && npm run build && edgeone makers deploy",
     "deploy:cf": "npm run sync:core && npm run build && wrangler pages deploy dist",
     "proxy:check": "node scripts/proxy-check.mjs",

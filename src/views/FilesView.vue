@@ -18,6 +18,7 @@ import { useUiStore } from '@/stores/ui';
 import { useFileActions } from '@/composables/useFileActions';
 import { useFileInteraction } from '@/composables/useFileInteraction';
 import { useTableHeight } from '@/composables/useTableHeight';
+import { useMediaQuery } from '@/composables/useMediaQuery';
 import { formatBytes, formatDate, isFolder } from '@/utils/format';
 import type { PikPakFile } from '@/api/types';
 import FileTable from '@/components/files/FileTable.vue';
@@ -26,6 +27,7 @@ import RenameDialog from '@/components/dialogs/RenameDialog.vue';
 import OfflineAddDialog from '@/components/dialogs/OfflineAddDialog.vue';
 import ImportHashDialog from '@/components/dialogs/ImportHashDialog.vue';
 import FolderPickerDialog from '@/components/dialogs/FolderPickerDialog.vue';
+import ExportHashDialog from '@/components/dialogs/ExportHashDialog.vue';
 import PreviewDialog from '@/components/preview/PreviewDialog.vue';
 import DownloadDialog from '@/components/dialogs/DownloadDialog.vue';
 
@@ -35,6 +37,9 @@ const ui = useUiStore();
 
 /** 顶栏 + 页头 + 指标条 + 卡底占掉的高度，剩下的给表格自己滚 */
 const tableMaxH = useTableHeight(376);
+/** 手机页头变三行、表格行高 46，offset 里多算表头 34 + 卡底 36 + 底部 10；320px 也不出页面滚动 */
+const mobileTableH = useTableHeight(390);
+const isNarrow = useMediaQuery('(max-width: 720px)');
 
 const { busy, submitCreate, submitRename, submitOffline, submitHash, onPick, confirmTrash } = useFileActions();
 
@@ -48,6 +53,8 @@ const previewFile = ref<PikPakFile | null>(null);
 const previewLoading = ref(false);
 const showDownload = ref(false);
 const downloadFiles = ref<PikPakFile[]>([]);
+const showExport = ref(false);
+const exportFiles = ref<PikPakFile[]>([]);
 const renameTarget = ref<PikPakFile | null>(null);
 const pickerMode = ref<'copy' | 'move'>('move');
 
@@ -62,6 +69,8 @@ const { enterFolder, openPreview, downloadFile, requestDownload, openSelected, d
 
 const hasSelection = computed(() => files.selected.length > 0);
 const oneSelected = computed(() => files.selected.length === 1);
+/** 秒传只对文件有意义，文件夹不参与导出 */
+const selectedFileItems = computed(() => files.selectedItems.filter((file) => !isFolder(file)));
 
 const emptyText = computed(() => {
   if (files.keyword) return '没有匹配「' + files.keyword + '」的项目';
@@ -156,6 +165,23 @@ function openRename(file: PikPakFile) {
   showRename.value = true;
 }
 
+/** 秒传成功后立刻收起弹窗，失败则留在原地让用户改链接 */
+async function doImport(payload: { name: string; size: string; hash: string }) {
+  if (await submitHash(payload)) showHash.value = false;
+}
+
+function openExport(file: PikPakFile) {
+  exportFiles.value = [file];
+  showExport.value = true;
+}
+
+function exportSelected() {
+  const targets = selectedFileItems.value;
+  if (!targets.length) return;
+  exportFiles.value = targets.slice();
+  showExport.value = true;
+}
+
 const renameSelected = () => {
   if (files.selectedItems[0]) openRename(files.selectedItems[0]);
 };
@@ -187,14 +213,15 @@ function isCurrentCrumb(index: number) {
       </n-input>
       <n-select v-model:value="files.sort" :options="SORT_OPTIONS" size="small" class="sort-select" />
 
-      <span class="head-divider" />
-
-      <n-button type="primary" size="small" @click="showCreate = true">新建文件夹</n-button>
-      <n-button size="small" @click="showHash = true">秒传导入</n-button>
-      <n-button size="small" @click="showOffline = true">离线下载</n-button>
-      <n-button quaternary circle size="small" :disabled="files.loading" aria-label="刷新" @click="files.refresh()">
-        <template #icon><n-icon :class="{ spin: files.loading }"><refresh-outline /></n-icon></template>
-      </n-button>
+      <div class="head-actions">
+        <span class="head-divider" />
+        <n-button type="primary" size="small" @click="showCreate = true">新建文件夹</n-button>
+        <n-button size="small" @click="showHash = true">秒传导入</n-button>
+        <n-button size="small" @click="showOffline = true">离线下载</n-button>
+        <n-button quaternary circle size="small" :disabled="files.loading" aria-label="刷新" @click="files.refresh()">
+          <template #icon><n-icon :class="{ spin: files.loading }"><refresh-outline /></n-icon></template>
+        </n-button>
+      </div>
     </div>
 
     <n-alert v-if="files.error" type="error" :bordered="false">
@@ -248,12 +275,14 @@ function isCurrentCrumb(index: number) {
         :files="files.filtered"
         :selected="files.selected"
         :loading="files.loading"
-        :max-height="tableMaxH"
+        :max-height="isNarrow ? mobileTableH : tableMaxH"
+        :compact="isNarrow"
         :empty-text="emptyText"
         @update:selected="(ids: string[]) => (files.selected = ids)"
         @open="onOpen"
         @preview="openPreview"
         @download="(file: PikPakFile) => requestDownload([file])"
+        @export="openExport"
         @rename="openRename"
         @action="onTableAction"
       />
@@ -277,6 +306,7 @@ function isCurrentCrumb(index: number) {
         <span class="sel-divider" />
         <n-button size="small" text :disabled="!oneSelected" @click="openSelected">打开</n-button>
         <n-button size="small" text @click="downloadSelected">下载</n-button>
+        <n-button size="small" text :disabled="!selectedFileItems.length" @click="exportSelected">导出秒传</n-button>
         <n-button size="small" text :disabled="!oneSelected" @click="renameSelected">重命名</n-button>
         <n-dropdown
           :options="selectionMenu"
@@ -300,7 +330,7 @@ function isCurrentCrumb(index: number) {
     @submit="(name: string) => { if (renameTarget) { void submitRename(renameTarget.id, name); showRename = false; } }"
   />
   <offline-add-dialog v-model:show="showOffline" :folder-name="files.current.name" :loading="busy" @submit="submitOffline" />
-  <import-hash-dialog v-model:show="showHash" :folder-name="files.current.name" :loading="busy" @submit="submitHash" />
+  <import-hash-dialog v-model:show="showHash" :folder-name="files.current.name" :loading="busy" @submit="doImport" />
   <folder-picker-dialog
     v-model:show="showPicker"
     :title="pickerMode === 'copy' ? '复制到' : '移动到'"
@@ -315,6 +345,7 @@ function isCurrentCrumb(index: number) {
     @download="requestDownload(previewFile ? [previewFile] : [])"
   />
   <download-dialog v-model:show="showDownload" :files="downloadFiles" />
+  <export-hash-dialog v-model:show="showExport" :files="exportFiles" />
 </template>
 
 <style scoped lang="scss">
@@ -447,23 +478,167 @@ function isCurrentCrumb(index: number) {
   }
 }
 
+/* 桌面：操作按钮与搜索框同排，靠右 */
+.head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+/*
+ * 竖屏平板（721–900px）仍是桌面表格，但一行塞不下面包屑 + 搜索 + 排序 + 4 个动作，
+ * 面包屑独占一行，控件落第二行；不切手机布局，保留修改时间列。
+ */
+@media (min-width: 721px) and (max-width: 900px) {
+  .page-head {
+    flex-wrap: wrap;
+    gap: 8px;
+    min-height: 0;
+  }
+
+  .crumbs {
+    flex: 1 1 100%;
+  }
+
+  .page-sub,
+  .page-head > .grow {
+    display: none;
+  }
+
+  .head-actions {
+    margin-left: auto;
+  }
+}
+
 @media (max-width: 720px) {
+  /* 手机上页头拆成三行：面包屑 / 搜索+排序 / 操作按钮，避免整页横向溢出 */
+  .page-head {
+    flex-wrap: wrap;
+    gap: 8px;
+    min-height: 0;
+  }
+
+  .crumbs {
+    flex: 1 1 100%;
+    max-width: 100%;
+  }
+
+  .crumb-current,
+  .crumb-link {
+    max-width: 46vw;
+  }
+
+  .page-sub,
+  .page-head > .grow,
+  .head-divider {
+    display: none;
+  }
+
   .search-input {
-    width: 150px;
+    order: 2;
+    flex: 1 1 0;
+    width: auto;
+    min-width: 0;
   }
 
   .sort-select {
-    width: 104px;
+    order: 2;
+    flex: 0 0 104px;
   }
 
-  .header-actions {
+  .head-actions {
+    order: 3;
+    flex: 1 1 100%;
+    gap: 6px;
     flex-wrap: wrap;
   }
 
+  /* 三张指标卡压成一行紧凑数字条，别让手机首屏只剩卡片 */
+  .kpi-band {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .kpi {
+    padding: 8px 9px 7px;
+    border-radius: 8px;
+  }
+
+  .kpi-label {
+    font-size: 10.5px;
+    gap: 4px;
+  }
+
+  .kpi-label .mono {
+    font-size: 9.5px;
+  }
+
+  .kpi-value {
+    margin-top: 3px;
+    font-size: 15px;
+    letter-spacing: -0.02em;
+    white-space: nowrap;
+  }
+
+  .kpi-value .unit {
+    font-size: 9.5px;
+  }
+
+  /* 会员卡的 VIP 标签与左侧「会员」重复，窄屏只留一个 */
+  .kpi:nth-child(3) .kpi-label .mono {
+    display: none;
+  }
+
+  .kpi-track {
+    margin-top: 6px;
+  }
+
+  .kpi-foot {
+    display: none;
+  }
+
+  .table-foot {
+    padding: 0 10px;
+  }
+
   .sel-bar {
+    bottom: 12px;
     max-width: calc(100vw - 20px);
     overflow-x: auto;
     scrollbar-width: none;
+    padding: 6px 8px;
+  }
+}
+
+/* 320px：三列指标卡只有 96px 宽，「3.20 TB / 10.00 TB」放不下，收字号并藏掉分母 */
+@media (max-width: 360px) {
+  .files-page {
+    padding-bottom: 10px;
+  }
+
+  .kpi-band {
+    gap: 6px;
+  }
+
+  .kpi {
+    padding: 8px 8px 6px;
+  }
+
+  .kpi-label {
+    font-size: 10px;
+  }
+
+  .kpi-value {
+    font-size: 13px;
+  }
+
+  .kpi-value .unit {
+    display: none;
+  }
+
+  .kpi:nth-child(3) .kpi-value {
+    font-size: 12.5px;
   }
 }
 </style>

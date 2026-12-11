@@ -295,8 +295,9 @@ POST /api/rpc {"action":"auth.login","params":{"username":"<假邮箱>","passwor
 
 第一版把「双击进入文件夹」当默认，实际用起来就是「点了没反应」。现在改成文件管理器的常规心智：
 
-- **单击文件夹 = 进入**，单击文件 = 选中，双击文件 = 预览；Ctrl/⌘ 单击多选
-- 悬停行显示「预览 / 下载 / 更多」，右键出完整菜单（打开、下载、重命名、复制到、移动到、移入回收站）
+- **桌面单击 = 选中**（文件夹也一样，避免「点一下跳走」），**双击文件夹 = 进入、双击文件 = 预览**；Ctrl/⌘ 单击多选
+- **触屏单击 = 打开**（文件夹进入、文件预览），因为手机没有「悬停 + 双击」；回收站行单击切换选中，方便直接点「恢复 / 删除」
+- 桌面悬停行显示「打开 / 预览 / 下载 / 更多」，右键出完整菜单（预览、下载、导出秒传链接、重命名、复制到、移动到、移入回收站）；触屏端行内动作常显
 - 工具栏：上方动作行（新建文件夹 / 离线下载 / 秒传导入），右侧搜索 + 排序 + 刷新；选中文件后
   在内容区底部浮出操作条（打开 / 下载 / 重命名 / 复制移动 / 移入回收站 / 取消）
 - 键盘：`Backspace` 返回上级、`Enter` 打开选中、`Delete` 移入回收站、`F2` 重命名
@@ -361,6 +362,53 @@ POST /api/rpc {"action":"auth.login","params":{"username":"<假邮箱>","passwor
 - **下载弹窗**：点击下载先弹出「获取成功 · 选择下载源」，三个来源对齐原版 PikPakWeb —— 本站代理（`/api/stream`，保留 Range 与文件名）、域名直链（`web_content_link` 原样）、IP 直链（DoH 解析出 IPv4 后替换 host，证书不匹配但适合下载器）。选择写进 prefs（`pikpak-edge.prefs.v1` 的 `downloadSource`），下次沿用；代理关闭时该项禁用并给出去设置页的说明；解析不到 IPv4 时 IP 项同样禁用并说明原因。链接展示与复制统一用绝对 URL。
 - **演示素材**：`scripts/demo/generate-office.mjs` 生成 `plan.docx / budget.xlsx / archive.zip`，配合 `scripts/mock-fetch.mjs` 的假文件走完整链路；mock 的 `/demo/*` 直链不走代理，验收预览时把 `proxyDownload` 关掉。
 - 登录 / captcha / 刷新链路未改动。
+
+## 八点八、站点图标、手机适配与秒传链接（2026-12-11 第五遍）
+
+这一遍不是换皮，是三件具体的事：把默认的 Vite/Vue 图标换成 PikPak 官方图标、让 390px 宽的手机能真正用完整流程、把秒传从「三个输入框」改成「一条链接」。
+
+### 图标
+
+- 官方 512×512 PNG（蓝底白标）离线用 Python + Pillow 生成全套（一次性脚本，不入库），产物进 `public/`：
+  `favicon.ico`（16/32/48 三尺寸）、`favicon-16x16.png`、`favicon-32x32.png`、`favicon-48x48.png`、
+  `icon-192.png`、`icon-512.png`、`icon-maskable-512.png`、`apple-touch-icon.png`（180）。
+- `index.html` 挂 `icon` / `apple-touch-icon` / `manifest`，并补 `application-name`、`apple-mobile-web-app-title`、
+  `apple-mobile-web-app-capable`、`mobile-web-app-capable`、`theme-color`；`site.webmanifest` 里 `display: standalone`，
+  `theme_color/background_color` 都是 `#08090c`，图标同时给 `any` 和 `maskable`。
+- 三个坑：iOS 不认 SVG 图标，必须有 180px PNG；iOS 的 apple-touch 不做圆角裁切，所以图必须整块铺满底色（不能留透明边）；
+  Android 的 maskable 只保证中间 80% 安全区，白标缩到 66% 画布内，圆角/圆形裁切都不会切到标。
+- 页内品牌标也换成 `/icon-192.png`（header 22px、登录页与校验回跳页 18px，`border-radius` 6/5px），不再是自绘云图标。
+- 主题切换时 `stores/ui.ts` 同步改 `meta[name="theme-color"]`（深色 `#08090c` / 浅色 `#f7f7f8`），手机状态栏不再和页面脱节。
+
+### 手机适配
+
+断点 720px，不是另做一套 DOM，而是同一套组件收列：
+
+- **外壳**：隐藏品牌 tag 和容量，header 收到 6px 12px、nav 收到 0 8px；`main` 底部加 `env(safe-area-inset-bottom)`。
+  480px 以下 nav 的 5 项均分整行、label 12.5px；品牌行加 `env(safe-area-inset-top)`，刘海屏不顶头。
+- **文件页**：页头从一行变三行（标题 / 搜索排序 / 动作），隐藏 `page-sub`、`grow`、`head-divider`；
+  KPI 从三张卡变三列紧凑格，隐藏第三张的 VIP 重复副标；表格切 `compact`：隐藏「修改时间」、名称 `minWidth:156`、
+  大小 84、动作 88、行高 46，`scroll-x` 关掉，行内动作常显（触屏没有 hover）。
+- **回收站 / 离线**：页头换行，动作独占一行；离线的小屏不再单列「状态 / 大小 / 时间」，把状态 `n-tag` 放到文件名后面，
+  进度条收窄，只保留名字 + 状态 + 进度 + 删除。
+- **表格内高**：`useTableHeight(offset)` 的 offset 按「表格上沿 + 表头 34 + 卡底 36 + 底部 10」反推，
+  手机取文件 390 / 回收站 242 / 离线 418；表格 `:max-height` 到视口就内部滚动，页面高度不超一屏。
+- **弹窗**：导出 / 导入宽 `min(560px, calc(100vw - 24px))`，链接列表 320 高内部滚动，长链接 `word-break` 不撑破。
+- **小屏兜底**：≤360px 时导航内边距 11→7px、字号 12px，品牌名 14px、用户 chip 收窄，否则「设置」会被裁掉；
+  三列指标卡在 320px 只有 96px 宽，字号收到 13px 并隐藏「/ 10.00 TB」分母；文件页底部 padding 32→10px，页面不再多出 24px 滚动。
+- **竖屏平板**：721–900px 仍是桌面表格，但页头面包屑独占一行、搜索/排序/动作落第二行，避免 768px 下面包屑被裁。
+- 390×844、375×667、360×740、320×568 实测 `documentElement.scrollWidth === innerWidth`，没有横向滚动；768×1024 走桌面布局且页头两行。
+
+### 双击与秒传
+
+- 行事件拆开：`click` 负责选择（桌面）/ 打开（`matchMedia('(hover: none)')` 的触屏），`dblclick` 负责打开文件夹或预览文件；
+  复选框、按钮、菜单这些控件来源的 click 直接 return，不然点一下「更多」会顺带改选中。
+- 导出：更多菜单 / 右键菜单 / 多选操作条都有「导出秒传链接」。逐条取 `file.detail` 的 `hash`（`file.list` 的行可能没有），
+  拼成 `pikpak-edge://import?hash=…&size=…&name=…`，一条一个 `n-input` 只读框 + 复制按钮；底部「复制 N 条链接」一次复制全部。
+- 导入：`ImportHashDialog` 只留一个 textarea，边输边解析，成功时显示文件名 / 大小 / 特征码三行，失败时红框说明缺什么；
+  解析器兼容本站链接、http(s) 带参链接、JSON、竖线、空格，大小支持 `1.5GB` 这类写法。成功导入后自动关闭弹窗并刷新列表。
+- mock 上游补了 40 位 `hash` 和 `UPLOAD_TYPE_RESUMABLE` 导入返回，否则本地永远看到「上游没有返回特征码」。
+- 回归：新增 `scripts/test-hash-link.mjs`（13 项断言，编解码 / 夹带文字 / http / JSON / 竖线 / 空格 / 三类错误），已接进 `npm test`。
 
 ## 九、本期未移植（留给二期）
 

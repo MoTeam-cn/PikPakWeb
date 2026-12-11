@@ -33,8 +33,10 @@ const props = withDefaults(
     emptyText?: string;
     /** 表格内高（由页面按视口算出来），超出即内部纵向滚动 */
     maxHeight?: number;
+    /** 手机宽度：收窄列、隐藏时间列，让名称 / 大小 / 操作一屏放下 */
+    compact?: boolean;
   }>(),
-  { loading: false, mode: 'files' },
+  { loading: false, mode: 'files', compact: false },
 );
 
 const emit = defineEmits<{
@@ -42,6 +44,7 @@ const emit = defineEmits<{
   (e: 'open', file: PikPakFile): void;
   (e: 'preview', file: PikPakFile): void;
   (e: 'download', file: PikPakFile): void;
+  (e: 'export', file: PikPakFile): void;
   (e: 'rename', file: PikPakFile): void;
   (e: 'action', key: ActionKey, ids: string[]): void;
 }>();
@@ -73,14 +76,24 @@ function isFromControl(event: MouseEvent): boolean {
   return !!el?.closest('button, a, input, textarea, .n-checkbox, .n-dropdown');
 }
 
+/** 触屏没有双击：单击文件夹直接进入，单击文件直接预览 */
+function isTouchDevice(): boolean {
+  return typeof window !== 'undefined' && window.matchMedia('(hover: none)').matches;
+}
+
+/*
+ * 桌面：单击只选中（便于多选 / 选择条操作），双击才打开——文件夹进入、文件预览。
+ * 触屏：单击就等于打开，避免要求手机用户双击。
+ */
 function onRowClick(file: PikPakFile, event: MouseEvent) {
   if (isFromControl(event)) return;
   if (props.mode === 'trash') {
     toggle(file);
     return;
   }
-  if (isFolder(file)) {
-    emit('open', file);
+  if (isTouchDevice()) {
+    if (isFolder(file)) emit('open', file);
+    else emit('preview', file);
     return;
   }
   if (event.ctrlKey || event.metaKey) toggle(file);
@@ -99,6 +112,7 @@ function moreOptions(file: PikPakFile): DropdownOption[] {
   }
   return [
     { label: '下载', key: 'download' },
+    { label: '导出秒传链接', key: 'export' },
     { type: 'divider', key: 'd1' },
     { label: '重命名', key: 'rename' },
     { label: '复制到…', key: 'copy' },
@@ -110,16 +124,17 @@ function moreOptions(file: PikPakFile): DropdownOption[] {
 
 function onMore(key: string, file: PikPakFile) {
   if (key === 'download') emit('download', file);
+  else if (key === 'export') emit('export', file);
   else if (key === 'rename') emit('rename', file);
   else emit('action', key as ActionKey, idsFor(file));
 }
 
 const columns = computed<DataTableColumns<PikPakFile>>(() => [
-  { type: 'selection', width: 40, align: 'center' },
+  { type: 'selection', width: props.compact ? 34 : 40, align: 'center' },
   {
     title: '名称',
     key: 'name',
-    minWidth: 320,
+    minWidth: props.compact ? 156 : 320,
     render: (file) => {
       const kind = fileKindOf(file);
       return h('div', { class: 'name-cell' }, [
@@ -138,21 +153,26 @@ const columns = computed<DataTableColumns<PikPakFile>>(() => [
   {
     title: '大小',
     key: 'size',
-    width: 100,
+    width: props.compact ? 84 : 100,
     align: 'right',
     render: (file) =>
       file ? h('span', { class: 'num-cell' }, isFolder(file) ? '—' : formatBytes(file.size)) : '',
   },
-  {
-    title: props.mode === 'trash' ? '删除时间' : '修改时间',
-    key: 'modified_time',
-    width: 164,
-    render: (file) => h('span', { class: 'num-cell time-cell' }, formatDate(file.modified_time || file.created_time)),
-  },
+  ...(props.compact
+    ? []
+    : [
+        {
+          title: props.mode === 'trash' ? '删除时间' : '修改时间',
+          key: 'modified_time',
+          width: 164,
+          render: (file: PikPakFile) =>
+            h('span', { class: 'num-cell time-cell' }, formatDate(file.modified_time || file.created_time)),
+        },
+      ]),
   {
     title: '',
     key: 'actions',
-    width: 116,
+    width: props.compact ? 88 : 116,
     align: 'right',
     render: (file) => {
       if (props.mode === 'trash') {
@@ -209,7 +229,7 @@ const ctxOptions = computed<DropdownOption[]>(() => {
   const folder = isFolder(file);
   return [
     folder ? { label: '打开', key: 'open' } : { label: '预览', key: 'preview' },
-    ...(folder ? [] : [{ label: '下载', key: 'download' }]),
+    ...(folder ? [] : [{ label: '下载', key: 'download' }, { label: '导出秒传链接', key: 'export' }]),
     { type: 'divider', key: 'd1' },
     { label: '重命名', key: 'rename' },
     { label: '复制到…', key: 'copy' },
@@ -226,6 +246,7 @@ function onCtxSelect(key: string) {
   if (key === 'open') emit('open', file);
   else if (key === 'preview') emit('preview', file);
   else if (key === 'download') emit('download', file);
+  else if (key === 'export') emit('export', file);
   else if (key === 'rename') emit('rename', file);
   else emit('action', key as ActionKey, idsFor(file));
 }
@@ -243,7 +264,7 @@ function rowProps(file: PikPakFile) {
 </script>
 
 <template>
-  <div class="file-table">
+  <div class="file-table" :class="{ 'file-table--compact': props.compact }">
     <n-data-table
       size="small"
       :columns="columns"
@@ -254,7 +275,7 @@ function rowProps(file: PikPakFile) {
       :checked-row-keys="props.selected"
       :row-props="rowProps"
       :pagination="false"
-      :scroll-x="720"
+      :scroll-x="props.compact ? undefined : 720"
       @update:checked-row-keys="(keys: Array<string | number>) => emit('update:selected', keys.map(String))"
     >
       <template #empty>
@@ -365,6 +386,37 @@ function rowProps(file: PikPakFile) {
     text-align: center;
     font-size: 12.5px;
     color: var(--app-text-3);
+  }
+
+  /*
+   * 紧凑模式必须写在基础规则之后：选择器同权重（.file-table--compact 与 .file-table 各一个类），
+   * 先写会被后面的 40px 行高 / 12px 内边距覆盖，手机上就看不到放大后的触控行高。
+   */
+  &--compact :deep(.n-data-table-td) {
+    height: 46px;
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+
+  &--compact :deep(.n-data-table-th) {
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+
+  /* 触屏没有 hover，行内操作必须常驻，否则整列看起来是空的 */
+  &--compact :deep(.row-actions) {
+    flex-wrap: nowrap;
+    gap: 2px;
+    opacity: 1;
+    white-space: nowrap;
+  }
+
+  &--compact :deep(.row-actions .n-button) {
+    padding: 0 3px;
+  }
+
+  &--compact :deep(.n-data-table-tr .row-actions) {
+    opacity: 1;
   }
 }
 </style>

@@ -20,12 +20,16 @@ import { api } from '@/api/client';
 import type { OfflineTask } from '@/api/types';
 import { formatBytes, formatDate } from '@/utils/format';
 import { useTableHeight } from '@/composables/useTableHeight';
+import { useMediaQuery } from '@/composables/useMediaQuery';
 
 const message = useMessage();
 const dialog = useDialog();
 
 /** 顶栏 + 页头 + composer + 卡底占掉的高度 */
 const tableMaxH = useTableHeight(420);
+/** 手机页头折两行、composer 在上，表格贴到底部 */
+const mobileTableH = useTableHeight(418);
+const isNarrow = useMediaQuery('(max-width: 720px)');
 
 const tasks = ref<OfflineTask[]>([]);
 const loading = ref(false);
@@ -125,37 +129,49 @@ function confirmDelete(ids: string[]) {
 }
 
 const columns = computed<DataTableColumns<OfflineTask>>(() => [
-  { type: 'selection', width: 40, align: 'center' },
+  { type: 'selection', width: isNarrow.value ? 34 : 40, align: 'center' },
   {
     title: '名称',
     key: 'name',
-    minWidth: 260,
+    minWidth: isNarrow.value ? 156 : 260,
     render: (task) =>
       h('div', { class: 'task-cell' }, [
         h(NIcon, { size: 15, class: 'task-glyph' }, { default: () => h(CloudDownloadOutline) }),
         h('span', { class: 'task-name', title: task.name }, task.name || '未命名任务'),
+        // 窄屏把状态标签并进名称列，省出一列宽度
+        isNarrow.value
+          ? h(
+              NTag,
+              { size: 'tiny', type: phaseMeta(task.phase).type, bordered: false, class: 'task-tag' },
+              { default: () => phaseMeta(task.phase).label },
+            )
+          : null,
       ]),
   },
-  {
-    title: '状态',
-    key: 'phase',
-    width: 92,
-    render: (task) => {
-      const meta = phaseMeta(task.phase);
-      return h(NTag, { size: 'tiny', type: meta.type, bordered: false }, { default: () => meta.label });
-    },
-  },
-  {
-    title: '大小',
-    key: 'file_size',
-    width: 96,
-    align: 'right',
-    render: (task) => h('span', { class: 'num-cell' }, formatBytes(task.file_size)),
-  },
+  ...(isNarrow.value
+    ? []
+    : [
+        {
+          title: '状态',
+          key: 'phase',
+          width: 92,
+          render: (task: OfflineTask) => {
+            const meta = phaseMeta(task.phase);
+            return h(NTag, { size: 'tiny', type: meta.type, bordered: false }, { default: () => meta.label });
+          },
+        },
+        {
+          title: '大小',
+          key: 'file_size',
+          width: 96,
+          align: 'right' as const,
+          render: (task: OfflineTask) => h('span', { class: 'num-cell' }, formatBytes(task.file_size)),
+        },
+      ]),
   {
     title: '进度',
     key: 'progress',
-    width: 168,
+    width: isNarrow.value ? 112 : 168,
     render: (task) => {
       const percent = progressOf(task);
       const status = task.phase === 'PHASE_TYPE_ERROR' ? 'error' : task.phase === 'PHASE_TYPE_COMPLETE' ? 'success' : 'default';
@@ -171,16 +187,20 @@ const columns = computed<DataTableColumns<OfflineTask>>(() => [
       ]);
     },
   },
-  {
-    title: '创建时间',
-    key: 'created_time',
-    width: 158,
-    render: (task) => h('span', { class: 'num-cell time-cell' }, formatDate(task.created_time)),
-  },
+  ...(isNarrow.value
+    ? []
+    : [
+        {
+          title: '创建时间',
+          key: 'created_time',
+          width: 158,
+          render: (task: OfflineTask) => h('span', { class: 'num-cell time-cell' }, formatDate(task.created_time)),
+        },
+      ]),
   {
     title: '',
     key: 'actions',
-    width: 64,
+    width: isNarrow.value ? 48 : 64,
     align: 'right',
     render: (task) =>
       h(
@@ -213,17 +233,19 @@ onBeforeUnmount(() => {
 
       <span class="grow" />
 
-      <span class="auto-refresh">
-        <n-switch v-model:value="autoRefresh" size="small" />
-        <span class="faint">自动刷新</span>
-      </span>
-      <span class="head-divider" />
-      <n-button size="small" quaternary type="error" :disabled="!selected.length" @click="confirmDelete(selected)">
-        删除所选
-      </n-button>
-      <n-button quaternary circle size="small" :disabled="loading" aria-label="刷新" @click="load()">
-        <template #icon><n-icon :class="{ spin: loading }"><refresh-outline /></n-icon></template>
-      </n-button>
+      <div class="header-actions">
+        <span class="auto-refresh">
+          <n-switch v-model:value="autoRefresh" size="small" />
+          <span class="faint">自动刷新</span>
+        </span>
+        <span class="head-divider" />
+        <n-button size="small" quaternary type="error" :disabled="!selected.length" @click="confirmDelete(selected)">
+          删除所选
+        </n-button>
+        <n-button quaternary circle size="small" :disabled="loading" aria-label="刷新" @click="load()">
+          <template #icon><n-icon :class="{ spin: loading }"><refresh-outline /></n-icon></template>
+        </n-button>
+      </div>
     </div>
 
     <n-card size="small" class="composer">
@@ -261,8 +283,8 @@ onBeforeUnmount(() => {
         :row-key="(task: OfflineTask) => task.id"
         :checked-row-keys="selected"
         :pagination="false"
-        :scroll-x="820"
-        :max-height="tableMaxH"
+        :scroll-x="isNarrow ? undefined : 820"
+        :max-height="isNarrow ? mobileTableH : tableMaxH"
         @update:checked-row-keys="(keys: Array<string | number>) => (selected = keys.map(String))"
       >
         <template #empty>
@@ -318,6 +340,10 @@ onBeforeUnmount(() => {
 
 
 .header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
   flex-wrap: nowrap;
 }
 
@@ -353,6 +379,11 @@ onBeforeUnmount(() => {
   padding-right: 12px;
 }
 
+.list-card :deep(.task-tag) {
+  flex: none;
+  margin-left: 2px;
+}
+
 .list-card :deep(.task-cell) {
   display: flex;
   align-items: center;
@@ -366,6 +397,8 @@ onBeforeUnmount(() => {
 }
 
 .list-card :deep(.task-name) {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -420,6 +453,54 @@ onBeforeUnmount(() => {
 @keyframes spin {
   to {
     transform: rotate(360deg);
+  }
+}
+
+@media (max-width: 720px) {
+  .page-head {
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 8px;
+  }
+
+  .page-title {
+    flex: none;
+  }
+
+  .page-sub,
+  .grow,
+  .head-divider {
+    display: none;
+  }
+
+  .header-actions {
+    flex: 1 0 100%;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .composer {
+    margin-bottom: 10px;
+  }
+
+  .list-card :deep(.n-data-table-td) {
+    height: 46px;
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+
+  .list-card :deep(.n-data-table-th) {
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+
+  .table-foot {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+
+  .table-foot > span:last-child {
+    display: none;
   }
 }
 </style>

@@ -6,12 +6,16 @@ import { api } from '@/api/client';
 import type { PikPakFile } from '@/api/types';
 import FileTable from '@/components/files/FileTable.vue';
 import { useTableHeight } from '@/composables/useTableHeight';
+import { useMediaQuery } from '@/composables/useMediaQuery';
 
 const message = useMessage();
 const dialog = useDialog();
 
 /** 顶栏 + 页头 + 卡底占掉的高度 */
 const tableMaxH = useTableHeight(250);
+/** 手机页头折成两行，表格从屏幕底部往上撑 */
+const mobileTableH = useTableHeight(242);
+const isNarrow = useMediaQuery('(max-width: 720px)');
 
 const items = ref<PikPakFile[]>([]);
 const loading = ref(false);
@@ -139,7 +143,8 @@ onMounted(() => void load());
         :files="items"
         :selected="selected"
         :loading="loading"
-        :max-height="tableMaxH"
+        :max-height="isNarrow ? mobileTableH : tableMaxH"
+        :compact="isNarrow"
         empty-text="回收站是空的"
         @update:selected="(ids: string[]) => (selected = ids)"
         @action="onAction"
@@ -199,8 +204,26 @@ onMounted(() => void load());
 }
 
 @media (max-width: 720px) {
-  .header-actions {
+  .page-head {
     flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 8px;
+  }
+
+  .page-title {
+    flex: none;
+  }
+
+  .page-sub,
+  .grow,
+  .head-divider {
+    display: none;
+  }
+
+  .header-actions {
+    flex: 1 0 100%;
+    flex-wrap: wrap;
+    gap: 6px;
   }
 }
 </style>
