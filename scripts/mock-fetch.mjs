@@ -8,6 +8,8 @@ const now = Date.now();
 const iso = (offsetMs) => new Date(now - offsetMs).toISOString();
 
 let folderSeq = 0;
+/** 秒传导入新建的假文件：让 mock 里导入后刷新列表能真的看到它落在当前目录 */
+const importedFiles = [];
 
 /** 演示用 gcid：真实 SHA1 需要上游数据，这里只保证 40 位十六进制且每个文件稳定不同 */
 function demoHash(seed) {
@@ -41,7 +43,7 @@ function files(parentId) {
     { id: 'root2', kind: 'drive#file', name: '更新日志.md', parent_id: '', size: String(1024), modified_time: iso(240000), file_extension: 'md', phase: 'PHASE_TYPE_COMPLETE', web_content_link: '/demo/note.md' },
     { id: 'root3', kind: 'drive#file', name: '素材包.zip', parent_id: '', size: String(60297), modified_time: iso(420000), file_extension: 'zip', phase: 'PHASE_TYPE_COMPLETE', web_content_link: '/demo/archive.zip' },
   ];
-  const all = base.concat(media).concat(standalone);
+  const all = base.concat(media).concat(standalone).concat(importedFiles);
   for (const file of all) {
     if (file.kind === 'drive#file' && !file.hash) file.hash = demoHash(file.id);
   }
@@ -94,17 +96,19 @@ export function createMockFetch() {
     if (path.endsWith('/drive/v1/files') && method === 'POST') {
       // 秒传：上游命中 hash 时直接回 UPLOAD_TYPE_UNKNOWN + file，不会给上传地址
       if (body.upload_type === 'UPLOAD_TYPE_RESUMABLE') {
-        return json({
-          upload_type: 'UPLOAD_TYPE_UNKNOWN',
-          file: {
-            id: 'hash-' + Date.now(),
-            kind: 'drive#file',
-            name: body.name,
-            size: body.size,
-            hash: body.hash,
-            parent_id: body.parent_id || '',
-          },
-        });
+        const imported = {
+          id: 'hash-' + Date.now(),
+          kind: 'drive#file',
+          name: body.name,
+          size: String(body.size),
+          hash: body.hash,
+          parent_id: body.parent_id || '',
+          modified_time: iso(0),
+          file_extension: String(body.name || '').split('.').pop() || '',
+          phase: 'PHASE_TYPE_COMPLETE',
+        };
+        importedFiles.push(imported);
+        return json({ upload_type: 'UPLOAD_TYPE_UNKNOWN', file: imported });
       }
       const isFolder = body.kind === 'drive#folder';
       if (isFolder) folderSeq += 1;

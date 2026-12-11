@@ -156,6 +156,10 @@ export const FILE_ACTIONS = {  /* ---------- 文件 ---------- */
       body: {
         kind: 'drive#file',
         parent_id: params.parent_id || '',
+        // 对照 rclone 的 RequestNewFile：folder_type 是 always required。只传
+        // parent_id 时上游会把秒传文件落到默认的「My Upload」，而不是当前目录；
+        // 显式给 NORMAL 才会按 parent_id 落点。
+        folder_type: 'NORMAL',
         name,
         size: String(size),
         hash,

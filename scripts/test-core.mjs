@@ -165,6 +165,37 @@ const refresh = await rpc('auth.refresh', { refresh_token: 'eyJhbGciOiJIUzI1NiJ9
 const refreshBody = await refresh.json();
 check('auth.refresh 假 token -> 被拒绝', refreshBody.ok === false, refreshBody);
 
+// 秒传导入：parent_id 与 folder_type=NORMAL 必须一起进建文件请求。
+// 缺 folder_type 时上游会把文件落到「My Upload」而不是当前目录。
+{
+  const seen = [];
+  const fakeFetch = async (url, init = {}) => {
+    seen.push({ url: String(url), body: init.body ? JSON.parse(String(init.body)) : null });
+    return new Response(
+      JSON.stringify({ upload_type: 'UPLOAD_TYPE_UNKNOWN', file: { id: 'imported-1', name: 'a.pdf', parent_id: 'f-docs' } }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    );
+  };
+  const res = await handlePikPakRequest(
+    new Request('https://edge.local/api/rpc', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-pikpak-token': 'fake-token' },
+      body: JSON.stringify({
+        action: 'file.importByHash',
+        params: { name: 'a.pdf', size: 6685, hash: 'E4FD35B64AC2DB139428A0B9F172068E97DF50E4', parent_id: 'f-docs' },
+      }),
+    }),
+    { PIKPAK_FETCH: fakeFetch },
+  );
+  const body = await res.json();
+  const sent = seen.find((entry) => entry.url.includes('/drive/v1/files'))?.body || {};
+  check(
+    '秒传导入：parent_id 与 folder_type=NORMAL 一起发给上游',
+    body.ok === true && body.data?.imported === true && sent.parent_id === 'f-docs' && sent.folder_type === 'NORMAL',
+    { body, sent },
+  );
+}
+
 console.log('\n=== ' + pass + ' passed, ' + fails.length + ' failed ===');
 if (fails.length) {
   console.log(fails.join('\n'));

@@ -407,6 +407,10 @@ POST /api/rpc {"action":"auth.login","params":{"username":"<假邮箱>","passwor
   拼成 `pikpak-edge://import?hash=…&size=…&name=…`，一条一个 `n-input` 只读框 + 复制按钮；底部「复制 N 条链接」一次复制全部。
 - 导入：`ImportHashDialog` 只留一个 textarea，边输边解析，成功时显示文件名 / 大小 / 特征码三行，失败时红框说明缺什么；
   解析器兼容本站链接、http(s) 带参链接、JSON、竖线、空格，大小支持 `1.5GB` 这类写法。成功导入后自动关闭弹窗并刷新列表。
+- 导入落点：`file.importByHash` 的建文件请求必须带 `folder_type: 'NORMAL'`。只传 `parent_id` 时上游会把文件落到默认的「My Upload」目录，而不是当前目录；
+  rclone 的 `RequestNewFile` 也把 `folder_type` 标为 always required。前端 `submitHash` 一直传的是 `files.parentId`，这次补的是后端请求体。
+- 底部选择条重做：计数改成独立 chip，动作按钮从无内边距的 `text` 换成 `quaternary`（28px 高、左右 8px 内边距、6px 圆角、hover 有面），
+  按钮之间留 1px + 内边距，不再出现「打开下载导出秒传」粘在一起；右键菜单和选择条的回收站动作统一叫「删除」，确认弹窗仍说明「移入回收站」。
 - mock 上游补了 40 位 `hash` 和 `UPLOAD_TYPE_RESUMABLE` 导入返回，否则本地永远看到「上游没有返回特征码」。
 - 回归：新增 `scripts/test-hash-link.mjs`（13 项断言，编解码 / 夹带文字 / http / JSON / 竖线 / 空格 / 三类错误），已接进 `npm test`。
 
