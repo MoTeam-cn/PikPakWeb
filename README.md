@@ -7,7 +7,9 @@
 | 登录 | 文件列表 |
 | --- | --- |
 | ![登录页面](docs/screenshots/login.png) | ![文件列表](docs/screenshots/files.png) |
+
 | 秒传导入 | 批量操作 |
+| --- | --- |
 | ![秒传导入](docs/screenshots/import.png) | ![批量选择](docs/screenshots/selection.png) |
 
 ## 功能
