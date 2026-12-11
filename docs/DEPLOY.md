@@ -163,13 +163,13 @@ Cloudflare 的 `main` 分支是生产部署，其他分支/手动运行是 previ
 | Cloudflare Pages | `CLOUDFLARE_API_TOKEN` | API Token，权限 **Account → Cloudflare Pages → Edit** |
 | EdgeOne Makers | `EDGEONE_PAGES_API_TOKEN` | Makers 控制台创建的 API Token |
 
-### 4.2 Variables（仓库变量）
+### 4.2 账号与项目名（Variables 或 Secrets）
 
-在 **Settings → Secrets and variables → Actions → Variables** 配置：
+在 **Settings → Secrets and variables → Actions** 的 **Variables** 或 **Secrets** 里配置都可以。工作流先读 Variables，再读 Secrets，最后用默认值。
 
-| 变量 | 必填 | 默认值 | 说明 |
+| 名称 | 必填 | 默认值 | 说明 |
 |---|---|---|---|
-| `CLOUDFLARE_ACCOUNT_ID` | Cloudflare 部署必填 | 无 | 账号 ID（Cloudflare 后台右侧栏，或 `wrangler whoami`）；也兼容放在同名的 Secret 里 |
+| `CLOUDFLARE_ACCOUNT_ID` | Cloudflare 部署必填 | 无 | 账号 ID（Cloudflare 后台右侧栏，或 `wrangler whoami`） |
 | `CLOUDFLARE_PAGES_PROJECT` | 可选 | `pikpakweb` | Pages 项目名；不存在时工作流会先调 API 创建，生产分支 `main` |
 | `EDGEONE_PROJECT` | 可选 | `pikpakweb` | Makers 项目名，首次由 `edgeone makers deploy -n` 创建 |
 
