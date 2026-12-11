@@ -3,7 +3,15 @@
  * 端点移植自 PikPakWeb 的 Login.php / Register.php / GetVerifiedCode.php。
  */
 import { APP_USER_AGENT, PikPakError, STATUS } from './pikpak-client.js';
-import { buildCaptchaMeta, captchaCacheState, newDeviceId, obtainCaptchaToken, resolveRedirectUri, storeManualCaptchaToken } from './captcha.js';
+import {
+  MANUAL_TOKEN_TTL_MS,
+  buildCaptchaMeta,
+  captchaCacheState,
+  newDeviceId,
+  obtainCaptchaToken,
+  resolveRedirectUri,
+  storeManualCaptchaToken,
+} from './captcha.js';
 import { user } from './channels.js';
 
 export function requireParam(params, key) {
@@ -237,9 +245,10 @@ export const AUTH_ACTIONS = {
    * 人工过验后回传 captcha_token：写进缓存，后续所有请求复用（不再 init）。
    * /captcha-callback 页在拿到 token 后调用；不需要登录态。
    */
-  'auth.captcha.submit': async (cfg, params) => {
+  'auth.captcha.submit': async (cfg, params, ctx) => {
     const token = requireParam(params, 'captcha_token');
-    storeManualCaptchaToken(token);
+    // 人工 token 同样绑定设备：填了 device_id 就绑定，后续换设备不会误用
+    storeManualCaptchaToken(token, (ctx && ctx.deviceId) || params.device_id || '');
     return { stored: true, expires_in: Math.round(MANUAL_TOKEN_TTL_MS / 1000) };
   },
 
@@ -286,10 +295,4 @@ export const AUTH_ACTIONS = {
   },
 
 
-  /** 人工过验后回传 captcha_token：写进缓存，后续所有请求复用（不再 init）。不需要登录态。 */
-  'auth.captcha.submit': async (cfg, params) => {
-    const token = requireParam(params, 'captcha_token');
-    storeManualCaptchaToken(token);
-    return { stored: true, expires_in: Math.round(30 * 60) };
-  },
 };

@@ -19,8 +19,8 @@ const call = (action, params, env = {}) =>
   handlePikPakRequest(
     new Request('https://edge.local/api/rpc', {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ action, params }),
+      headers: { 'content-type': 'application/json', ...(params && params.headers ? params.headers : {}) },
+      body: JSON.stringify({ action, params: params && params.headers ? undefined : params }),
     }),
     env,
   ).then((r) => r.json());
@@ -102,6 +102,35 @@ const jsonRes = (body, status = 200) =>
   const body = await call('file.emptyTrash', {}, { PIKPAK_FETCH: fakeFetch });
   // 无 token 会先被拦（401），这里只验证「有 token 时 file_not_found 被吞掉」
   check('空回收站：无 token 仍拒绝', body.error?.code === 'E_TOKEN_INVALID', body.error);
+}
+
+/* 5. 人工 token 绑定 device：同 device 命中，异 device 重新 init */
+{
+  invalidateCaptcha();
+  let initCalls = 0;
+  const fakeFetch = async (url) => {
+    const target = String(url);
+    if (target.includes('/v1/shield/captcha/init')) {
+      initCalls += 1;
+      return jsonRes({ captcha_token: 'ck0.dev-' + initCalls, expires_in: 600 });
+    }
+    return jsonRes({}, 404);
+  };
+  const devA = { device_id: 'aaaaaaaaaaaaaaaa' };
+  const devB = { device_id: 'bbbbbbbbbbbbbbbb' };
+  await call('auth.captcha.submit', { captcha_token: 'ck0.manual-a' }, devA.headers);
+  const sameDevice = await call('system.diagnose', devA, { PIKPAK_FETCH: fakeFetch });
+  check('人工 token 同 device 命中缓存', sameDevice.ok && sameDevice.data.captcha_from_cache === true, sameDevice.data);
+  // 换设备：人工 token 未绑定设备时通配（跨设备可用），但自动 init 的 token 一定绑定
+  invalidateCaptcha();
+  initCalls = 0;
+  const autoA = await call('system.diagnose', devA, { PIKPAK_FETCH: fakeFetch });
+  const autoB = await call('system.diagnose', devB, { PIKPAK_FETCH: fakeFetch });
+  check('自动 init 的 token 换 device 会重新 init', autoA.ok && autoB.ok && autoB.data.captcha_from_cache === false && initCalls === 2, {
+    initCalls,
+    a: autoA.data?.captcha_from_cache,
+    b: autoB.data?.captcha_from_cache,
+  });
 }
 
 console.log('\n=== ' + pass + ' passed, ' + fails.length + ' failed ===');

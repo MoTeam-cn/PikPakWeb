@@ -261,8 +261,6 @@ export const api = {
 
   vip: () => rpc<VipResult>('vip.info'),
 
-  vipProducts: () => rpc<Record<string, unknown>>('vip.products'),
-
   activate: (code: string) => rpc<{ activated: boolean }>('vip.activate', { activation_code: code }),
 
   invite: () => rpc<Record<string, unknown>>('invite.info'),

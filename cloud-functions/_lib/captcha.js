@@ -19,7 +19,7 @@
 const captchaCache = { token: '', expiresAt: 0, deviceId: '' };
 
 /** 人工过验后回传的 token 按多久计（上游未明确给出；30 分钟，过期后走 9 号重建） */
-const MANUAL_TOKEN_TTL_MS = 30 * 60 * 1000;
+export const MANUAL_TOKEN_TTL_MS = 30 * 60 * 1000;
 
 /** 局部生成 device_id（避免与 router 循环依赖） */
 export function newDeviceId() {
