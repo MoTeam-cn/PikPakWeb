@@ -1,0 +1,565 @@
+/**
+ * PikPak Edge Core — 动作层与路由
+ *
+ * 对外只暴露两个端点，平台无关：
+ *   POST /api/rpc      { action, params }
+ *   GET  /api/stream    ?url=            （可选：下载 / 播放代理，支持 Range）
+ *   GET  /api/health
+ *
+ * 访问令牌由前端通过 x-pikpak-token 请求头传入（无状态，不落库），
+ * 因此无需 KV / 数据库即可在任意边缘平台部署；需要多用户会话时可在适配层加 KV。
+ *
+ * 端点移植自 PikPakWeb 的 PHP 端点，逐条对应关系见 docs/PORTING.md。
+ */
+import {
+  PikPakError,
+  STATUS,
+  pikpakCall,
+  resolveConfig,
+  isProxyableUrl,
+  jsonResponse,
+  ok,
+  fail,
+} from './pikpak-client.js';
+
+const FILE_FILTERS = {
+  complete: { phase: { eq: 'PHASE_TYPE_COMPLETE' }, trashed: { eq: false } },
+  trashed: { phase: { eq: 'PHASE_TYPE_COMPLETE' }, trashed: { eq: true } },
+};
+
+function requireParam(params, key) {
+  const value = params[key];
+  if (value === undefined || value === null || value === '') {
+    throw new PikPakError('E_PARAM_MISSING', { status: STATUS.PARAM_MISSING, httpStatus: 400, detail: key });
+  }
+  return value;
+}
+
+function requireToken(ctx) {
+  if (!ctx.token) {
+    throw new PikPakError('E_TOKEN_INVALID', { status: STATUS.TOKEN_INVALID, httpStatus: 401 });
+  }
+  return ctx.token;
+}
+
+function drive(cfg, options) {
+  return pikpakCall(cfg, Object.assign({ host: 'drive' }, options));
+}
+
+function user(cfg, options) {
+  return pikpakCall(cfg, Object.assign({ host: 'user' }, options));
+}
+
+/** 取验证码 token（PikPak 的 shield/captcha/init） */
+async function obtainCaptchaToken(cfg, action, meta, deviceId) {
+  const data = await user(cfg, {
+    path: '/v1/shield/captcha/init',
+    method: 'POST',
+    body: { device_id: deviceId || '0', client_id: cfg.clientId, action, meta },
+  });
+  if (!data.captcha_token) {
+    throw new PikPakError('E_CAPTCHA', { status: STATUS.CAPTCHA_FAILED, httpStatus: 400 });
+  }
+  return data.captcha_token;
+}
+
+/* ------------------------------------------------------------------ */
+/* 动作表                                                              */
+/* ------------------------------------------------------------------ */
+
+export const ACTIONS = {
+  /* ---------- 账号 ---------- */
+
+  /** 登录：captcha init -> /v1/auth/signin -> /v1/user/me */
+  'auth.login': async (cfg, params) => {
+    const username = requireParam(params, 'username');
+    const password = requireParam(params, 'password');
+    const captchaToken = await obtainCaptchaToken(
+      cfg,
+      'POST:/v1/auth/signin',
+      { email: username },
+      params.deviceId,
+    );
+    const token = await user(cfg, {
+      path: '/v1/auth/signin',
+      method: 'POST',
+      captchaToken,
+      body: { client_id: cfg.clientId, username, password },
+    });
+    if (!token.access_token) {
+      throw new PikPakError('E_LOGIN_FAILED', { status: STATUS.LOGIN_FAILED, httpStatus: 401 });
+    }
+    const profile = await fetchProfile(cfg, token.access_token);
+    return {
+      access_token: token.access_token,
+      refresh_token: token.refresh_token,
+      expires_in: token.expires_in,
+      sub: token.sub,
+      user: profile,
+    };
+  },
+
+  /** 用 refresh_token 换新 access_token（客户端凭据只在边缘侧出现） */
+  'auth.refresh': async (cfg, params) => {
+    const refreshToken = requireParam(params, 'refresh_token');
+    const data = await user(cfg, {
+      path: '/v1/auth/token',
+      method: 'POST',
+      body: {
+        client_id: cfg.clientId,
+        client_secret: cfg.clientSecret,
+        grant_type: 'refresh_token',
+        refresh_token: refreshToken,
+      },
+    });
+    if (!data.access_token) {
+      throw new PikPakError('E_TOKEN_INVALID', { status: STATUS.TOKEN_INVALID, httpStatus: 401 });
+    }
+    return { access_token: data.access_token, refresh_token: data.refresh_token || refreshToken, expires_in: data.expires_in };
+  },
+
+  /** 注册第一步：发送邮箱验证码 */
+  'auth.verification.send': async (cfg, params) => {
+    const email = requireParam(params, 'email');
+    const captchaToken = await obtainCaptchaToken(cfg, 'POST:/v1/auth/verification', { email }, params.deviceId);
+    const data = await user(cfg, {
+      path: '/v1/auth/verification',
+      method: 'POST',
+      body: { client_id: cfg.clientId, captcha_token: captchaToken, email, target: 'ANY' },
+    });
+    return { verification_id: data.verification_id, expires_in: data.expires_in };
+  },
+
+  /** 注册第二步：校验验证码 -> verification_token */
+  'auth.verification.verify': async (cfg, params) => {
+    const verificationId = requireParam(params, 'verification_id');
+    const verificationCode = requireParam(params, 'verification_code');
+    const data = await user(cfg, {
+      path: '/v1/auth/verification/verify',
+      method: 'POST',
+      body: { client_id: cfg.clientId, verification_id: verificationId, verification_code: verificationCode },
+    });
+    if (!data.verification_token) {
+      throw new PikPakError('E_VERIFY_FAILED', { status: STATUS.VERIFY_FAILED, httpStatus: 400 });
+    }
+    return { verification_token: data.verification_token };
+  },
+
+  /** 注册第三步：captcha init -> /v1/auth/signup */
+  'auth.signup': async (cfg, params) => {
+    const email = requireParam(params, 'email');
+    const password = requireParam(params, 'password');
+    const verificationToken = requireParam(params, 'verification_token');
+    const captchaToken = await obtainCaptchaToken(cfg, 'POST:/v1/auth/signup', { email }, params.deviceId);
+    const data = await user(cfg, {
+      path: '/v1/auth/signup',
+      method: 'POST',
+      captchaToken,
+      body: {
+        client_id: cfg.clientId,
+        verification_token: verificationToken,
+        email,
+        password,
+      },
+    });
+    return {
+      access_token: data.access_token,
+      refresh_token: data.refresh_token,
+      expires_in: data.expires_in,
+      sub: data.sub,
+    };
+  },
+
+  /** 当前账号资料 */
+  'auth.me': async (cfg, params, ctx) => fetchProfile(cfg, requireToken(ctx)),
+
+  /* ---------- 文件 ---------- */
+
+  /** 文件列表（对应 List.php / List_RecycleBin.php） */
+  'file.list': async (cfg, params, ctx) => {
+    const trashed = Boolean(params.trashed);
+    const filters = params.filters || (trashed ? FILE_FILTERS.trashed : FILE_FILTERS.complete);
+    const data = await drive(cfg, {
+      path: '/drive/v1/files',
+      token: requireToken(ctx),
+      query: {
+        filters: typeof filters === 'string' ? filters : JSON.stringify(filters),
+        parent_id: params.parent_id === undefined ? '' : params.parent_id,
+        page_token: params.page_token || '',
+        page_size: params.page_size || 100,
+        with_audit: params.with_audit ? 'true' : undefined,
+        // 实测：上游 order 只接受整型枚举，传 file_name 之类的字符串会被 400 拒绝
+        // （parsing field "order": ... is not a valid value），因此默认不传，排序交给前端。
+        order: params.order !== undefined && /^\d+$/.test(String(params.order)) ? String(params.order) : undefined,
+      },
+    });
+    if (!data.files && data.kind !== 'drive#fileList') {
+      throw new PikPakError('E_LIST_FAILED', { status: STATUS.LIST_FAILED, httpStatus: 502 });
+    }
+    return { kind: data.kind, files: data.files || [], next_page_token: data.next_page_token || '', is_recycle_bin: Boolean(trashed) };
+  },
+
+  /** 文件详情（含直链，对应 DownLoad.php） */
+  'file.detail': async (cfg, params, ctx) => {
+    const id = requireParam(params, 'id');
+    const data = await drive(cfg, { path: '/drive/v1/files/' + encodeURIComponent(id), token: requireToken(ctx) });
+    return {
+      id: data.id,
+      name: data.name,
+      size: data.size,
+      hash: data.hash,
+      kind: data.kind,
+      mime_type: data.mime_type,
+      phase: data.phase,
+      web_content_link: data.web_content_link || '',
+      medias: data.medias || [],
+      links: data.links || null,
+      thumbnail: data.thumbnail || null,
+      created_time: data.created_time,
+      modified_time: data.modified_time,
+      parent_id: data.parent_id,
+    };
+  },
+
+  /** 新建文件夹（对应 CreateFolder.php） */
+  'file.folder.create': async (cfg, params, ctx) => {
+    const name = requireParam(params, 'name');
+    const data = await drive(cfg, {
+      path: '/drive/v1/files',
+      method: 'POST',
+      token: requireToken(ctx),
+      body: { kind: 'drive#folder', parent_id: params.parent_id || '', name },
+    });
+    if (!data.file || !data.file.id) {
+      throw new PikPakError('E_CREATE_FOLDER_FAILED', { status: STATUS.CREATE_FOLDER_FAILED, httpStatus: 502 });
+    }
+    return { id: data.file.id, name: data.file.name };
+  },
+
+  /** 重命名（对应 Rename.php） */
+  'file.rename': async (cfg, params, ctx) => {
+    const id = requireParam(params, 'id');
+    const name = requireParam(params, 'name');
+    const data = await drive(cfg, {
+      path: '/drive/v1/files/' + encodeURIComponent(id),
+      method: 'PATCH',
+      token: requireToken(ctx),
+      body: { name },
+    });
+    if (data.name !== name) {
+      throw new PikPakError('E_RENAME_FAILED', { status: STATUS.RENAME_FAILED, httpStatus: 502 });
+    }
+    return { id, name };
+  },
+
+  /** 批量操作（对应 FileOperations.php）：trash / untrash / copy / move / delete */
+  'file.batch': async (cfg, params, ctx) => {
+    const operation = requireParam(params, 'operation');
+    const ids = requireParam(params, 'ids');
+    const map = {
+      trash: 'files:batchTrash',
+      untrash: 'files:batchUntrash',
+      copy: 'files:batchCopy',
+      move: 'files:batchMove',
+      delete: 'files:batchDelete',
+    };
+    const endpoint = map[operation];
+    if (!endpoint) {
+      throw new PikPakError('E_UNKNOWN_ACTION', { httpStatus: 400, detail: operation });
+    }
+    const body = { ids: Array.isArray(ids) ? ids : [ids] };
+    if (operation === 'copy' || operation === 'move') body.to_parent_id = params.to_parent_id || '';
+    const data = await drive(cfg, {
+      path: '/drive/v1/' + endpoint,
+      method: 'POST',
+      token: requireToken(ctx),
+      body,
+    });
+    if (!data.task_id) {
+      throw new PikPakError('E_OPERATION_FAILED', { status: STATUS.OPERATION_FAILED, httpStatus: 502 });
+    }
+    return { task_id: data.task_id };
+  },
+
+  /** 清空回收站 */
+  'file.emptyTrash': async (cfg, params, ctx) => {
+    await drive(cfg, {
+      path: '/drive/v1/files/trash:empty',
+      method: 'POST',
+      token: requireToken(ctx),
+      body: {},
+    });
+    return { emptied: true };
+  },
+
+  /** 按 hash 秒传导入（对应 AddFileSignature.php） */
+  'file.importByHash': async (cfg, params, ctx) => {
+    const name = requireParam(params, 'name');
+    const size = requireParam(params, 'size');
+    const hash = requireParam(params, 'hash');
+    const data = await drive(cfg, {
+      path: '/drive/v1/files',
+      method: 'POST',
+      token: requireToken(ctx),
+      body: {
+        kind: 'drive#file',
+        parent_id: params.parent_id || '',
+        name,
+        size: String(size),
+        hash,
+        upload_type: 'UPLOAD_TYPE_RESUMABLE',
+        objProvider: { provider: 'UPLOAD_TYPE_UNKNOWN' },
+      },
+    });
+    if (data.upload_type !== 'UPLOAD_TYPE_UNKNOWN') {
+      const message = data.upload_type === 'UPLOAD_TYPE_RESUMABLE'
+        ? '服务器没有找到该文件（hash 不匹配，无法秒传）'
+        : (data.error_description || ERROR_FALLBACK);
+      throw new PikPakError('E_FILE_NOT_FOUND', { status: STATUS.OFFLINE_FAILED, httpStatus: 404, message });
+    }
+    return { imported: true, file: data.file || null };
+  },
+
+  /* ---------- 离线下载 ---------- */
+
+  /** 添加离线任务（对应 AddOffline.php） */
+  'offline.add': async (cfg, params, ctx) => {
+    const url = requireParam(params, 'url');
+    const data = await drive(cfg, {
+      path: '/drive/v1/files',
+      method: 'POST',
+      token: requireToken(ctx),
+      body: {
+        kind: 'drive#file',
+        parent_id: params.parent_id || '',
+        upload_type: 'UPLOAD_TYPE_URL',
+        url: { url },
+        folder_type: params.folder_type || '',
+      },
+    });
+    const task = data.task || {};
+    if (!task.id) {
+      throw new PikPakError('E_OFFLINE_FAILED', { status: STATUS.OFFLINE_FAILED, httpStatus: 502 });
+    }
+    return {
+      task_id: task.id,
+      name: task.name || data.file && data.file.name,
+      file_id: data.file && data.file.id,
+      phase: task.phase,
+      progress: task.progress,
+    };
+  },
+
+  /** 离线任务列表 */
+  'offline.list': async (cfg, params, ctx) => {
+    const filters = params.filters || {
+      phase: { in: 'PHASE_TYPE_PENDING,PHASE_TYPE_RUNNING,PHASE_TYPE_ERROR,PHASE_TYPE_COMPLETE' },
+    };
+    const data = await drive(cfg, {
+      path: '/drive/v1/tasks',
+      token: requireToken(ctx),
+      query: {
+        type: params.type || 'offline',
+        page_size: params.page_size || 100,
+        page_token: params.page_token || '',
+        filters: typeof filters === 'string' ? filters : JSON.stringify(filters),
+        with: params.with,
+      },
+    });
+    return { tasks: data.tasks || [], next_page_token: data.next_page_token || '' };
+  },
+
+  /** 删除离线任务（对应 DeleteOffline.php） */
+  'offline.delete': async (cfg, params, ctx) => {
+    const taskIds = requireParam(params, 'task_ids');
+    const joined = Array.isArray(taskIds) ? taskIds.join(',') : String(taskIds);
+    try {
+      await drive(cfg, {
+        path: '/drive/v1/tasks',
+        method: 'DELETE',
+        token: requireToken(ctx),
+        query: { task_ids: joined },
+      });
+    } catch (err) {
+      if (err instanceof PikPakError && err.code === 'E_TOKEN_INVALID') throw err;
+      throw new PikPakError('E_OFFLINE_DELETE_FAILED', { status: STATUS.OFFLINE_DELETE_FAILED, httpStatus: 502 });
+    }
+    return { deleted: joined.split(',').filter(Boolean) };
+  },
+
+  /* ---------- 账号数据 ---------- */
+
+  /** 容量（对应 GetUserQuota.php） */
+  'about.quota': async (cfg, params, ctx) => {
+    const data = await drive(cfg, { path: '/drive/v1/about', token: requireToken(ctx) });
+    const quota = data.quota || {};
+    if (quota.limit === undefined) {
+      throw new PikPakError('E_DATA_READ_FAILED', { status: STATUS.DATA_READ_FAILED, httpStatus: 502 });
+    }
+    return { limit: quota.limit, usage: quota.usage, usage_in_trash: quota.usage_in_trash, free: Math.max(0, Number(quota.limit) - Number(quota.usage)) };
+  },
+
+  /** 会员信息（对应 VIPExpiredTime.php） */
+  'vip.info': async (cfg, params, ctx) => {
+    const data = await drive(cfg, { path: '/drive/v1/privilege/vip', token: requireToken(ctx) });
+    const payload = data.data || {};
+    return { status: payload.status || 'NON_VIP', expire: payload.expire || '', result: data.result || null };
+  },
+
+  /** 会员商品列表（对应 List_VIP.php） */
+  'vip.products': async (cfg, params, ctx) => {
+    const data = await drive(cfg, { path: '/vip/v1/stripe/products', method: 'POST', token: requireToken(ctx), body: params.body || {} });
+    return data;
+  },
+
+  /** 兑换会员码（对应 MemberCode.php） */
+  'vip.activate': async (cfg, params, ctx) => {
+    const code = requireParam(params, 'activation_code');
+    const data = await drive(cfg, {
+      path: '/vip/v1/order/activation-code',
+      method: 'POST',
+      token: requireToken(ctx),
+      body: { activation_code: code },
+    });
+    if (data.result !== 'ACCEPTED') {
+      throw new PikPakError('E_ACTIVATE_FAILED', { status: STATUS.ACTIVATE_FAILED, httpStatus: 502, upstream: data });
+    }
+    return { activated: true };
+  },
+
+  /** 邀请信息（对应 InviteInfo.php） */
+  'invite.info': async (cfg, params, ctx) => {
+    const data = await drive(cfg, { path: '/vip/v1/activity/inviteInfo', token: requireToken(ctx) });
+    if (data.add_days === undefined) {
+      throw new PikPakError('E_DATA_READ_FAILED', { status: STATUS.DATA_READ_FAILED, httpStatus: 502 });
+    }
+    return data;
+  },
+};
+
+const ERROR_FALLBACK = '无法导入该文件';
+
+/** 读取当前账号资料（失败不阻断登录流程） */
+async function fetchProfile(cfg, token) {
+  const data = await user(cfg, { path: '/v1/user/me', token });
+  return {
+    sub: data.sub,
+    name: data.name || '',
+    email: data.email || '',
+    picture: data.picture || '',
+    avatar: data.avatar || '',
+    level: data.level || '',
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* 下载 / 播放代理                                                     */
+/* ------------------------------------------------------------------ */
+
+async function handleStream(request, cfg) {
+  if (!cfg.proxyDownload) {
+    throw new PikPakError('E_FORBIDDEN', { httpStatus: 403 });
+  }
+  const url = new URL(request.url);
+  const target = url.searchParams.get('url');
+  if (!target) throw new PikPakError('E_PARAM_MISSING', { status: STATUS.PARAM_MISSING, detail: 'url' });
+  if (!isProxyableUrl(target)) throw new PikPakError('E_NOT_ALLOWED', { httpStatus: 403 });
+
+  const headers = { 'user-agent': cfg.userAgent };
+  const range = request.headers.get('range');
+  if (range) headers.range = range;
+
+  const init = { method: request.method === 'HEAD' ? 'HEAD' : 'GET', headers };
+  const signal = typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(60000) : undefined;
+  if (signal) init.signal = signal;
+
+  const upstream = await cfg.fetchImpl(target, init);
+  const outHeaders = new Headers();
+  for (const key of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'last-modified', 'etag']) {
+    const value = upstream.headers.get(key);
+    if (value) outHeaders.set(key, value);
+  }
+  outHeaders.set('access-control-allow-origin', '*');
+  outHeaders.set('cache-control', 'public, max-age=3600');
+  const fileName = url.searchParams.get('name');
+  if (fileName) {
+    outHeaders.set('content-disposition', 'attachment; filename*=UTF-8\'\'' + encodeURIComponent(fileName));
+  }
+  return new Response(upstream.body, { status: upstream.status, headers: outHeaders });
+}
+
+/* ------------------------------------------------------------------ */
+/* 路由                                                                */
+/* ------------------------------------------------------------------ */
+
+const CORS_HEADERS = {
+  'access-control-allow-origin': '*',
+  'access-control-allow-methods': 'GET,POST,OPTIONS',
+  'access-control-allow-headers': 'content-type,x-pikpak-token,x-device-id',
+  'access-control-max-age': '86400',
+};
+
+/**
+ * 边缘函数统一入口。上下文形状与 Cloudflare Pages Functions 的 EventContext 兼容
+ * （EdgeOne Makers 的 EventContext 也是 request / env 两个字段），
+ * 因此适配层只需一行转发。
+ */
+export async function handlePikPakRequest(request, env) {
+  const cfg = resolveConfig(env);
+  const url = new URL(request.url);
+
+  if (request.method === 'OPTIONS') {
+    return new Response(null, { status: 204, headers: CORS_HEADERS });
+  }
+
+  try {
+    if (url.pathname === '/api/health') {
+      return ok({
+        service: 'pikpak-edge',
+        version: '0.1.0',
+        runtime: typeof navigator !== 'undefined' && navigator.userAgent ? navigator.userAgent : 'node',
+        proxy_download: cfg.proxyDownload,
+        time: new Date().toISOString(),
+      });
+    }
+
+    if (url.pathname === '/api/stream') {
+      return await handleStream(request, cfg);
+    }
+
+    if (url.pathname === '/api/rpc') {
+      if (request.method !== 'POST') {
+        throw new PikPakError('E_BAD_REQUEST', { httpStatus: 405, detail: 'POST only' });
+      }
+      let payload;
+      try {
+        payload = await request.json();
+      } catch (e) {
+        throw new PikPakError('E_BAD_REQUEST', { httpStatus: 400 });
+      }
+      const action = payload && payload.action;
+      const params = (payload && payload.params) || {};
+      if (!action) throw new PikPakError('E_PARAM_MISSING', { status: STATUS.PARAM_MISSING, detail: 'action' });
+
+      const handler = ACTIONS[action];
+      if (!handler) throw new PikPakError('E_UNKNOWN_ACTION', { httpStatus: 404, detail: action });
+
+      const ctx = {
+        token: request.headers.get('x-pikpak-token') || params.access_token || '',
+        deviceId: request.headers.get('x-device-id') || params.deviceId || '',
+      };
+      const data = await handler(cfg, params, ctx);
+      const res = ok({ action, ...(data && typeof data === 'object' && !Array.isArray(data) ? data : { result: data }) });
+      for (const key of Object.keys(CORS_HEADERS)) res.headers.set(key, CORS_HEADERS[key]);
+      return res;
+    }
+
+    throw new PikPakError('E_BAD_REQUEST', { httpStatus: 404, detail: url.pathname });
+  } catch (err) {
+    const res = fail(err);
+    for (const key of Object.keys(CORS_HEADERS)) res.headers.set(key, CORS_HEADERS[key]);
+    return res;
+  }
+}
+
+export { PikPakError, STATUS };

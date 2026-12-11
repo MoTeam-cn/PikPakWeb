@@ -1,0 +1,128 @@
+# PikPak Edge
+
+把 [PikPakWeb](https://github.com/UallenQbit/PikPakWeb)（PHP 版第三方 PikPak 客户端）的**接口请求逻辑**移植到边缘运行时的站点平台：一份平台无关的边缘函数 + 一套自写的 Vue 3 / Naive UI 前端，可原样部署到 **Cloudflare Pages** 或 **EdgeOne Makers**。
+
+- 前端：Vue 3 + TypeScript + Vite + Naive UI + Pinia + Vue Router（UI 全部自写，未用任何现成模板）
+- 后端：`edge-core/` 纯 Web 标准实现（fetch / Request / Response），零 Node 依赖
+- 适配层：`functions/`（Cloudflare Pages Functions）、`cloud-functions/`（EdgeOne Makers Cloud Functions）各一行转发
+- 状态：**第一轮移植完成** —— 登录/注册、文件浏览、批量操作、回收站、离线下载、秒传、容量、会员、邀请全部打通
+
+## 架构
+
+```
+浏览器 (Vue 3 + Naive UI)
+        │  POST /api/rpc   { action, params }   +  x-pikpak-token
+        ▼
+边缘函数（两个平台共用同一份 handler）
+  edge-core/pikpak-core.js     动作路由 / 下载代理 / 错误翻译
+  edge-core/pikpak-client.js   上游 fetch / 配置 / Status 码表
+        │  Bearer token
+        ▼
+PikPak 官方接口
+  user.mypikpak.com        登录、验证码、注册、资料
+  api-drive.mypikpak.com   文件、任务、容量、会员
+```
+
+设计要点：
+
+1. **无状态**：访问令牌只存在浏览器 localStorage，经 `x-pikpak-token` 传给边缘函数，边缘侧不落库、不需要 KV。
+   两个平台都是「部署即用」，无需先开通存储。
+2. **凭据不出边缘**：刷新令牌所需的 `client_secret` 只在边缘函数里出现，浏览器永远拿不到。
+3. **平台无关**：Cloudflare Pages Functions 与 EdgeOne Makers Cloud Functions 的 EventContext 形状一致（`request` + `env`），
+   所以适配层各只有一个函数。
+
+## 目录
+
+```
+pikpak-edge/
+├── edge-core/                          平台无关边缘核心（唯一真源）
+│   ├── pikpak-client.js                上游请求、配置、错误/Status 码
+│   └── pikpak-core.js                  动作表 + /api 路由 + 下载代理
+├── functions/api/[[default]].js        Cloudflare Pages 适配层
+├── cloud-functions/api/[[default]].js  EdgeOne Makers 适配层
+├── functions/_lib/                     ← sync-core 生成的副本，勿手改
+├── cloud-functions/_lib/               ← 同上
+├── scripts/
+│   ├── sync-core.mjs                   同步 edge-core 到两个适配层目录
+│   ├── test-core.mjs                   核心冒烟测试（含真实上游链路）
+│   └── test-adapters.mjs               两个适配层的集成测试
+├── src/                                Vue 3 前端
+│   ├── api/                            RPC 客户端、令牌存储与自动续期
+│   ├── stores/                         session / files / ui
+│   ├── views/                          Login / Files / Offline / Trash / Account / Settings
+│   └── components/                     AppShell + 对话框
+└── docs/                               API 契约、移植对照、部署说明
+```
+
+## 快速开始
+
+```bash
+npm install
+npm run dev            # http://localhost:5180
+```
+
+本地 dev server 不另起后端进程：`vite.config.ts` 的插件把 `/api/*` 直接交给 `edge-core/pikpak-core.js`，
+与线上边缘函数跑的是同一份代码。
+
+```bash
+npm run typecheck      # vue-tsc，0 错误
+npm test               # 核心冒烟 + 适配层集成，共 21 项断言
+npm run build          # 产物在 dist/
+```
+
+## 接口一览
+
+| 分组 | action | 说明 | 原 PHP 端点 |
+|---|---|---|---|
+| 账号 | `auth.login` | 邮箱密码登录（内含 captcha init） | Login.php |
+| 账号 | `auth.refresh` | refresh_token 换新令牌 | （原项目缺失） |
+| 账号 | `auth.verification.send` | 发送邮箱验证码 | GetVerifiedCode.php |
+| 账号 | `auth.verification.verify` | 校验验证码 | Register.php 第一段 |
+| 账号 | `auth.signup` | 注册建号 | Register.php 第二段 |
+| 账号 | `auth.me` | 当前账号资料 | Login.php 内嵌 |
+| 文件 | `file.list` | 目录列表 / 回收站列表 | List.php / List_RecycleBin.php |
+| 文件 | `file.detail` | 文件详情与直链 | DownLoad.php |
+| 文件 | `file.folder.create` | 新建文件夹 | CreateFolder.php |
+| 文件 | `file.rename` | 重命名 | Rename.php |
+| 文件 | `file.batch` | 批量 删除/恢复/复制/移动/彻底删除 | FileOperations.php |
+| 文件 | `file.emptyTrash` | 清空回收站 | FileOperations.php |
+| 文件 | `file.importByHash` | 秒传导入 | AddFileSignature.php |
+| 离线 | `offline.add` | 添加离线任务 | AddOffline.php |
+| 离线 | `offline.list` | 任务列表 | Lisst_Task.php |
+| 离线 | `offline.delete` | 删除任务 | DeleteOffline.php |
+| 账号数据 | `about.quota` | 容量 | GetUserQuota.php |
+| 账号数据 | `vip.info` | 会员状态 | VIPExpiredTime.php |
+| 账号数据 | `vip.products` | 会员商品 | List_VIP.php |
+| 账号数据 | `vip.activate` | 兑换会员码 | MemberCode.php |
+| 账号数据 | `invite.info` | 邀请奖励 | InviteInfo.php |
+
+完整契约与错误码见 [docs/API.md](docs/API.md)，逐文件移植对照与差异说明见 [docs/PORTING.md](docs/PORTING.md)。
+
+## 部署
+
+完整步骤见 [docs/DEPLOY.md](docs/DEPLOY.md)，最短路径：
+
+```bash
+npm run sync:core && npm run build
+
+npx edgeone makers deploy     # EdgeOne Makers
+npx wrangler pages deploy dist  # Cloudflare Pages
+```
+
+部署前必须执行 `npm run sync:core`：两个平台的构建器都不保证追踪跨目录相对引用，核心代码会被复制进各自函数目录。
+
+## 环境变量（可选，不配也可跑）
+
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `PIKPAK_CLIENT_ID` | `YNxT9w7GMdWvEOKa` | PikPak 客户端 ID |
+| `PIKPAK_CLIENT_SECRET` | 内置公开 Web 客户端密钥 | 仅刷新令牌时使用 |
+| `PIKPAK_USER_AGENT` | `PikPakWeb (github.com/UallenQbit/PikPakWeb)` | 上游 User-Agent |
+| `PIKPAK_TIMEOUT_MS` | `20000` | 上游超时 |
+| `PIKPAK_PROXY_DOWNLOAD` | `1` | 设为 `0` 关闭 `/api/stream` 直链代理 |
+
+## 安全与免责
+
+- 平台不存储任何账号数据；令牌只在浏览器本地。
+- `/api/stream` 只放行 `mypikpak.com` / `pikpak.com` / `88cdn.com`，避免被当成开放代理（SSRF）。
+- 本项目只做接口转发，未修改或破解任何上游能力；使用受 PikPak 服务条款及所在地区法规约束。

@@ -1,0 +1,27 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: sync edge core
+        run: npm run sync:core
+      - name: typecheck
+        run: npm run typecheck
+      - name: core + adapter tests
+        run: npm test
+      - name: build
+        run: npm run build
+      - name: check synced copies are committed
+        run: git diff --exit-code -- functions/_lib cloud-functions/_lib

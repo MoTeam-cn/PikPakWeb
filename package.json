@@ -1,0 +1,34 @@
+{
+  "name": "pikpak-edge",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "PikPak 第三方 API 边缘站点平台（移植 PikPakWeb），可部署到 Cloudflare Pages 或 EdgeOne Makers",
+  "license": "MIT",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "typecheck": "vue-tsc --noEmit",
+    "preview": "vite preview",
+    "sync:core": "node scripts/sync-core.mjs",
+    "test:core": "node scripts/test-core.mjs",
+    "test:adapters": "node scripts/test-adapters.mjs",
+    "test": "node scripts/test-core.mjs && node scripts/test-adapters.mjs",
+    "deploy:edgeone": "npm run sync:core && npm run build && edgeone makers deploy",
+    "deploy:cf": "npm run sync:core && npm run build && wrangler pages deploy dist"
+  },
+  "dependencies": {
+    "@vicons/ionicons5": "^0.13.0",
+    "naive-ui": "^2.40.3",
+    "pinia": "^2.2.6",
+    "vue": "^3.5.13",
+    "vue-router": "^4.4.5"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "@vitejs/plugin-vue": "^5.2.1",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.7",
+    "vue-tsc": "^2.1.10"
+  }
+}

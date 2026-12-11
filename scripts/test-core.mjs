@@ -1,0 +1,75 @@
+// 边缘核心冒烟测试：node scripts/test-core.mjs
+// 覆盖：路由/信封、无 token 拦截、SSRF 白名单、上游真实链路（captcha -> signin / token 刷新）
+import { handlePikPakRequest } from '../edge-core/pikpak-core.js';
+
+let pass = 0;
+const fails = [];
+
+function check(name, cond, extra) {
+  if (cond) {
+    pass += 1;
+    console.log('PASS ' + name);
+  } else {
+    fails.push(name + (extra ? ' -> ' + JSON.stringify(extra) : ''));
+    console.log('FAIL ' + name + (extra ? ' -> ' + JSON.stringify(extra) : ''));
+  }
+}
+
+function rpc(action, params, token) {
+  const headers = { 'content-type': 'application/json' };
+  if (token) headers['x-pikpak-token'] = token;
+  return handlePikPakRequest(
+    new Request('https://example.com/api/rpc', { method: 'POST', headers, body: JSON.stringify({ action, params }) }),
+    {},
+  );
+}
+
+const health = await handlePikPakRequest(new Request('https://example.com/api/health'), {});
+const healthBody = await health.json();
+check('health 200', health.status === 200 && healthBody.ok === true, healthBody);
+
+const unknown = await rpc('nope.nope', {});
+const unknownBody = await unknown.json();
+check('unknown action -> 404 E_UNKNOWN_ACTION', unknown.status === 404 && unknownBody.error.code === 'E_UNKNOWN_ACTION', unknownBody);
+
+const noToken = await rpc('file.list', {});
+const noTokenBody = await noToken.json();
+check('file.list 无 token -> E_TOKEN_INVALID / status 48', noTokenBody.error.code === 'E_TOKEN_INVALID' && noTokenBody.error.status === 48, noTokenBody);
+
+const badStream = await handlePikPakRequest(new Request('https://example.com/api/stream?url=https://evil.example.com/x'), {});
+check('stream 白名单拦截 -> 403', badStream.status === 403);
+
+const missing = await rpc('auth.login', { username: '' });
+const missingBody = await missing.json();
+check('auth.login 缺参 -> E_PARAM_MISSING / status 18', missingBody.error.code === 'E_PARAM_MISSING' && missingBody.error.status === 18, missingBody);
+
+// 真实上游：captcha init + signin（凭据为假，预期被上游拒绝）
+const login = await rpc('auth.login', { username: 'edge-probe@example.com', password: 'wrong-password' });
+const loginBody = await login.json();
+check(
+  'auth.login 假账号 -> 上游错误被正确翻译',
+  loginBody.ok === false && ['E_UPSTREAM', 'E_CAPTCHA', 'E_BAD_CREDENTIALS', 'E_ACCOUNT_NOT_FOUND'].includes(loginBody.error.code),
+  loginBody,
+);
+
+// 真实上游：带假令牌访问列表 / 容量 / 会员 / 任务，预期统一翻译成 E_TOKEN_INVALID
+for (const action of ['file.list', 'about.quota', 'vip.info', 'offline.list']) {
+  const res = await rpc(action, {}, 'bogus-token');
+  const body = await res.json();
+  check(
+    action + ' 假令牌 -> E_TOKEN_INVALID / status 48',
+    body.ok === false && body.error.code === 'E_TOKEN_INVALID' && body.error.status === 48,
+    body,
+  );
+}
+
+// 真实上游：refresh_token 换取（假 token，预期 invalid_grant）
+const refresh = await rpc('auth.refresh', { refresh_token: 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.sig' });
+const refreshBody = await refresh.json();
+check('auth.refresh 假 token -> 被拒绝', refreshBody.ok === false, refreshBody);
+
+console.log('\n=== ' + pass + ' passed, ' + fails.length + ' failed ===');
+if (fails.length) {
+  console.log(fails.join('\n'));
+  process.exit(1);
+}

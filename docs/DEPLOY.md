@@ -1,0 +1,89 @@
+# 部署与本地开发
+
+## 0. 前置
+
+- Node.js ≥ 20（本地与 EdgeOne 运行时一致；Cloudflare 走 V8，对 Node 无要求）
+- 构建一次即可：`npm install` → `npm run sync:core` → `npm run build`
+
+`npm run sync:core` 是必须的：`edge-core/` 是唯一真源，脚本会把它复制到
+`functions/_lib/` 与 `cloud-functions/_lib/`，因为两个平台的构建器都不保证追踪跨目录相对引用。
+脚本不删除旧文件，改完 `edge-core/` 重新执行一次即可。
+
+## 1. 本地开发
+
+```bash
+npm install
+npm run dev        # http://localhost:5180
+```
+
+`/api/*` 由 `vite.config.ts` 内的插件直接转给 `edge-core/pikpak-core.js`，与线上同一份代码。
+改 `edge-core/` 里的文件会触发 dev server 重启。
+
+自检：
+
+```bash
+npm run typecheck      # vue-tsc
+npm test               # 21 项断言（核心 11 + 适配层 10）
+```
+
+`npm test` 里有 2 项会真实请求 PikPak 上游（captcha init / signin / auth-token），
+没网时会判失败，这是预期的。
+
+## 2. EdgeOne Makers
+
+目录约定（已就绪，无需改动）：
+
+```
+cloud-functions/api/[[default]].js   →  /api/*
+```
+
+部署：
+
+```bash
+npm run sync:core
+npm run build
+npx edgeone makers deploy
+```
+
+要点：
+
+- 静态产物目录是 `dist/`（Vite 默认），平台按框架预设自动识别。
+- 函数文件必须带扩展名（`.js`），catch-all 命名必须是 `[[default]].js`，否则会被当成静态文件、`/api/*` 静默回退到 `index.html`。
+- 环境变量在 Makers 控制台配置；函数里通过 `context.env` 读取，不要用 `process.env`。
+- 深度链接（直接打开 `/files`）如果 404，二选一：
+  1. 在控制台开启 SPA 回退（把未知路径重写到 `/index.html`）；
+  2. 构建时加 `VITE_ROUTER_MODE=hash`，改用 hash 路由，无需服务端配合。
+- 本地也可用 `npx edgeone makers dev`（默认 8088 端口）验证「函数 + 静态」一起跑的效果。
+
+## 3. Cloudflare Pages
+
+目录约定（已就绪）：
+
+```
+functions/api/[[default]].js   →  /api/*
+public/_redirects              →  SPA 回退规则（构建时复制到 dist/）
+```
+
+```bash
+npm run sync:core
+npm run build
+npx wrangler pages deploy dist
+```
+
+要点：
+
+- Cloudflare 的构建器会用 esbuild 打包 `functions/` 下的 import，`_lib/` 副本因此可用。
+- 环境变量在 Pages 项目的 Settings → Environment variables 里配，函数里读 `context.env`。
+- `public/_redirects` 内容是 `/* /index.html 200`，保证 `/files` 这类深链能进 SPA。
+- 若把 Functions 放在别的 path，改 `functions/api/[[default]].js` 的目录即可，核心代码不用动。
+
+## 4. 常见问题
+
+| 现象 | 原因 | 处理 |
+|---|---|---|
+| `/api/rpc` 返回 HTML | 函数文件没被识别（缺扩展名 / 命名不对） | 检查 `cloud-functions/api/[[default]].js` 是否存在且导出 `onRequest` |
+| 部署后 `Cannot find module './_lib/pikpak-core.js'` | 忘了 `npm run sync:core` | 重新执行并重新部署 |
+| 登录一直 `E_CAPTCHA` | 上游对边缘机房 IP 的人机校验更严 | 换区域 / 降低频率 / 让用户稍后重试 |
+| 视频拖动进度条失效 | 直链代理没转发 `Range` | 确认请求走的是 `/api/stream` 且上游返回 `accept-ranges` |
+| 缩略图 403 | 直连了 `static.mypikpak.com` | 前端已自动替换为 `backstage-img-ssl.a.88cdn.com` |
+| 令牌过期被踢 | 刷新失败 | 前端会清空会话并跳登录页；检查 `refresh_token` 是否被上游吊销 |
