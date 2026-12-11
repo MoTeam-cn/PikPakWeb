@@ -25,6 +25,8 @@ jobs:
     env:
       CF_PAGES_PROJECT: ${{ vars.CLOUDFLARE_PAGES_PROJECT || 'pikpakweb' }}
       EDGEONE_PROJECT: ${{ vars.EDGEONE_PROJECT || 'pikpakweb' }}
+      CF_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID || secrets.CLOUDFLARE_ACCOUNT_ID }}
+      PIKPAK_BUILD_HASH: ${{ github.sha }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -52,10 +54,13 @@ jobs:
         if: inputs.target == 'cloudflare-pages'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
-          url="https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/pages/projects/${CF_PAGES_PROJECT}"
+          if [ -z "${CLOUDFLARE_API_TOKEN}" ] || [ -z "${CF_ACCOUNT_ID}" ]; then
+            echo "缺少 CLOUDFLARE_API_TOKEN（Secret）或 CLOUDFLARE_ACCOUNT_ID（Variable）" >&2
+            exit 1
+          fi
+          url="https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/pages/projects/${CF_PAGES_PROJECT}"
           status=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" "$url")
           if [ "$status" = "200" ]; then
             echo "Pages project ${CF_PAGES_PROJECT} already exists"
@@ -70,15 +75,15 @@ jobs:
             -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
             -H "Content-Type: application/json" \
             --data "{\"name\":\"${CF_PAGES_PROJECT}\",\"production_branch\":\"main\"}" \
-            "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/pages/projects" > /dev/null
+            "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/pages/projects" > /dev/null
 
       - name: Deploy to Cloudflare Pages
         if: inputs.target == 'cloudflare-pages'
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy dist --project-name=${{ env.CF_PAGES_PROJECT }} --branch=${{ github.ref_name }} --commit-dirty=true
+          accountId: ${{ env.CF_ACCOUNT_ID }}
+          command: pages deploy dist --project-name=${{ env.CF_PAGES_PROJECT }} --branch=${{ github.ref_name }} --commit-hash=${{ github.sha }} --commit-dirty=true
 
       - name: Deploy to EdgeOne Makers
         if: inputs.target == 'edgeone-makers'

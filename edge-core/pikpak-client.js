@@ -12,6 +12,7 @@
  */
 
 import { STATUS, ERROR_MESSAGES, translateUpstream } from './status-codes.js';
+import { BUILD_HASH } from './build-info.js';
 
 export { STATUS, ERROR_MESSAGES };
 
@@ -19,12 +20,31 @@ export { STATUS, ERROR_MESSAGES };
 export const DEFAULT_CLIENT_ID = 'YNxT9w7GMdWvEOKa';
 export const DEFAULT_CLIENT_SECRET = 'F5hGE9NmC0K2s1J';
 /**
- * 默认 UA 用真实浏览器形态。
- * 实测：'PikPakWeb (...)' 这类自报家门的 UA 会被上游风控直接标记 —— 同一 IP 同一时刻，
- * 换 Chrome UA 立即放行，换回原 UA 立即 409。
+ * 自有客户端标识：上游与日志里直接看到版本 + 构建 hash，便于把线上问题对到具体提交。
+ *
+ * 注意：上游风控对自报家门的 UA 比真实浏览器 UA 更敏感，极端情况下可能触发 409。
+ * 真遇到时用 PIKPAK_USER_AGENT 临时覆盖成浏览器 UA，不要改死这里的默认值。
  */
-export const DEFAULT_USER_AGENT =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+export const PRODUCT_NAME = 'PikPakWeb';
+export const PRODUCT_VERSION = '0.1.0';
+
+/** 构建 hash 优先级：显式变量 > 平台注入的提交 SHA > dev */
+export function resolveBuildHash(env) {
+  const e = env || {};
+  const raw = e.PIKPAK_BUILD_HASH || e.CF_PAGES_COMMIT_SHA || e.EDGEONE_COMMIT_SHA || e.GITHUB_SHA || '';
+  const value = String(raw).trim();
+  if (!value) return BUILD_HASH;
+  // git SHA（7~40 位十六进制）取短码；其它自定义构建号只去掉不适合进 UA 的字符
+  if (/^[0-9a-f]{7,40}$/i.test(value)) return value.slice(0, 7);
+  return value.replace(/[^0-9A-Za-z._-]/g, '').slice(0, 16) || 'dev';
+}
+
+/** 默认 UA：PikPakWeb/<版本> (build <构建 hash>) */
+export function buildUserAgent(env) {
+  return PRODUCT_NAME + '/' + PRODUCT_VERSION + ' (build ' + resolveBuildHash(env) + ')';
+}
+
+export const DEFAULT_USER_AGENT = buildUserAgent({});
 
 /**
  * 刷新令牌专用 UA：上游对「浏览器 UA + client_secret」的组合回 403
@@ -173,7 +193,7 @@ export function resolveConfig(env) {
   return {
     clientId: e.PIKPAK_CLIENT_ID || DEFAULT_CLIENT_ID,
     clientSecret: e.PIKPAK_CLIENT_SECRET || DEFAULT_CLIENT_SECRET,
-    userAgent: e.PIKPAK_USER_AGENT || DEFAULT_USER_AGENT,
+    userAgent: e.PIKPAK_USER_AGENT || buildUserAgent(e),
     timeoutMs: Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 20000,
     proxyDownload: String(e.PIKPAK_PROXY_DOWNLOAD || '1') !== '0',
     // legacy：与 PikPakWeb 的 PHP 请求逐字段一致（默认，最忠实）

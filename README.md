@@ -92,7 +92,7 @@ npm run dev:mock       # 同上端口，登录任意邮箱密码即可，webpack
 
 ```bash
 npm run typecheck      # vue-tsc，0 错误
-npm test               # 离线 9 + 核心真上游 25 + 适配层 10 + 秒传链接 13 = 57 项断言
+npm test               # 离线 11 + 核心真上游 25 + 适配层 10 + 秒传链接 13 = 59 项断言
 npm run build          # 产物在 dist/
 ```
 
@@ -157,7 +157,8 @@ gh workflow run deploy.yml -f target=edgeone-makers
 |---|---|---|
 | `PIKPAK_CLIENT_ID` | `YNxT9w7GMdWvEOKa` | PikPak 客户端 ID |
 | `PIKPAK_CLIENT_SECRET` | 内置公开 Web 客户端密钥 | 仅刷新令牌时使用 |
-| `PIKPAK_USER_AGENT` | `PikPakWeb (github.com/UallenQbit/PikPakWeb)` | 上游 User-Agent |
+| `PIKPAK_USER_AGENT` | `PikPakWeb/0.1.0 (build <hash>)` | 上游 User-Agent；登录被风控 409 时可临时覆盖成浏览器 UA |
+| `PIKPAK_BUILD_HASH` | `dev` | 构建 hash；部署工作流在 `sync:core` 时把短提交号写进 `_lib/build-info.js`，本地默认 `dev` |
 | `PIKPAK_TIMEOUT_MS` | `20000` | 上游超时 |
 | `PIKPAK_PROXY_DOWNLOAD` | `1` | 设为 `0` 关闭 `/api/stream` 直链代理 |
 | `PIKPAK_AUTH_MODE` | `legacy` | `legacy` 与 PikPakWeb 请求体逐字段一致；`strict` 为 alist 形态（带 client_secret + device 绑定） |

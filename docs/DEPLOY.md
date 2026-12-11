@@ -77,7 +77,7 @@ npm run proxy:check socks5h://127.0.0.1:10808
 
 ```bash
 npm run typecheck      # vue-tsc
-npm test               # 57 项断言（离线 9 + 核心真上游 25 + 适配层 10 + 秒传链接 13）
+npm test               # 59 项断言（离线 11 + 核心真上游 25 + 适配层 10 + 秒传链接 13）
 ```
 
 `npm test` 里有 2 项会真实请求 PikPak 上游（captcha init / signin / auth-token），
@@ -154,27 +154,30 @@ gh workflow run deploy.yml -f target=edgeone-makers
 Cloudflare 目标跑 `npm run build` 后发布；EdgeOne 目标交给 CLI 自行构建（`sync:core` 仍然先跑）。
 Cloudflare 的 `main` 分支是生产部署，其他分支/手动运行是 preview。
 
-### 4.1 Secrets 与变量
+### 4.1 Secrets（必须）
 
-在 **Settings → Secrets and variables → Actions** 配置：
+在 **Settings → Secrets and variables → Actions → Secrets** 配置：
 
 | 目标 | Secret | 说明 |
 |---|---|---|
 | Cloudflare Pages | `CLOUDFLARE_API_TOKEN` | API Token，权限 **Account → Cloudflare Pages → Edit** |
-| Cloudflare Pages | `CLOUDFLARE_ACCOUNT_ID` | 账号 ID（Cloudflare 后台右侧栏，或 `wrangler whoami`） |
 | EdgeOne Makers | `EDGEONE_PAGES_API_TOKEN` | Makers 控制台创建的 API Token |
 
-可选的仓库变量（**Variables** 页，不是 Secrets）：
+### 4.2 Variables（仓库变量）
 
-| 变量 | 默认值 | 说明 |
-|---|---|---|
-| `CLOUDFLARE_PAGES_PROJECT` | `pikpakweb` | Pages 项目名；不存在时工作流会先调 API 创建，生产分支 `main` |
-| `EDGEONE_PROJECT` | `pikpakweb` | Makers 项目名，首次由 `edgeone makers deploy -n` 创建 |
+在 **Settings → Secrets and variables → Actions → Variables** 配置：
+
+| 变量 | 必填 | 默认值 | 说明 |
+|---|---|---|---|
+| `CLOUDFLARE_ACCOUNT_ID` | Cloudflare 部署必填 | 无 | 账号 ID（Cloudflare 后台右侧栏，或 `wrangler whoami`）；也兼容放在同名的 Secret 里 |
+| `CLOUDFLARE_PAGES_PROJECT` | 可选 | `pikpakweb` | Pages 项目名；不存在时工作流会先调 API 创建，生产分支 `main` |
+| `EDGEONE_PROJECT` | 可选 | `pikpakweb` | Makers 项目名，首次由 `edgeone makers deploy -n` 创建 |
 
 Cloudflare 实际执行：
 
 ```bash
-wrangler pages deploy dist --project-name=<项目名> --branch=<当前分支> --commit-dirty=true
+wrangler pages deploy dist --project-name=<项目名> --branch=<当前分支> \
+  --commit-hash=<提交 SHA> --commit-dirty=true
 ```
 
 EdgeOne 实际执行：
@@ -186,6 +189,8 @@ EDGEONE_PAGES_API_TOKEN=... edgeone makers deploy -n <项目名> --json
 
 > 工作流不跑 `npm test`（真上游调用需要网络且在 CI 里有配额风险），测试由 `ci.yml` 在 push / PR 时跑；
 > 部署前确认 CI 是绿的即可。
+
+默认 UA 形如 `PikPakWeb/0.1.0 (build <短 hash>)`。部署工作流把 `PIKPAK_BUILD_HASH=github.sha` 传给 `sync:core`，同步时写进 `functions/_lib/build-info.js` 与 `cloud-functions/_lib/build-info.js`；本地直接跑默认 `dev`。函数运行时也接受 `PIKPAK_BUILD_HASH` / `CF_PAGES_COMMIT_SHA` / `EDGEONE_COMMIT_SHA` 覆盖。
 
 ## 5. 常见问题
 

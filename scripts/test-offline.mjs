@@ -2,6 +2,7 @@
 // 覆盖 captcha 缓存 / 9 号自动刷新 / 错误码翻译 / 空回收站 等纯逻辑。
 import { handlePikPakRequest } from '../edge-core/pikpak-core.js';
 import { invalidateCaptcha } from '../edge-core/captcha.js';
+import { resolveConfig } from '../edge-core/pikpak-client.js';
 
 let pass = 0;
 const fails = [];
@@ -27,6 +28,14 @@ const call = (action, params, env = {}) =>
 
 const jsonRes = (body, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+
+/* 0. 默认 UA：版本 + 构建 hash，可被环境变量覆盖 */
+{
+  const cfg = resolveConfig({ PIKPAK_BUILD_HASH: '3afa15bdeadbeef' });
+  check('UA 默认包含版本与构建 hash', cfg.userAgent === 'PikPakWeb/0.1.0 (build 3afa15b)', cfg.userAgent);
+  const custom = resolveConfig({ PIKPAK_USER_AGENT: 'custom-ua' });
+  check('UA 可被 PIKPAK_USER_AGENT 覆盖', custom.userAgent === 'custom-ua', custom.userAgent);
+}
 
 /* 1. captcha 缓存：同一 device 复用，不重发 init */
 {

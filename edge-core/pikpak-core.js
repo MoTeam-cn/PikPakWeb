@@ -16,6 +16,7 @@ import {
   ok,
   fail,
   resolveConfig,
+  resolveBuildHash,
 } from './pikpak-client.js';
 import { AUTH_ACTIONS } from './actions-auth.js';
 import { FILE_ACTIONS } from './actions-files.js';
@@ -85,6 +86,7 @@ export async function handlePikPakRequest(request, env) {
       return ok({
         service: 'pikpak-edge',
         version: '0.1.0',
+        build: resolveBuildHash(env),
         runtime: typeof navigator !== 'undefined' && navigator.userAgent ? navigator.userAgent : 'node',
         proxy_download: cfg.proxyDownload,
         upstream_proxy: Boolean(env && env.PIKPAK_FETCH),
