@@ -6,7 +6,7 @@ import type { GlobalThemeOverrides } from 'naive-ui';
  * 而不是把每个组件都刷一遍 —— 刷得越多越像模板。
  */
 const FONT_FAMILY =
-  '"Inter", "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, "Segoe UI", sans-serif';
+  '"Inter", "NotoSC", system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif';
 
 const FONT_MONO =
   '"JetBrains Mono", ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace';
@@ -19,7 +19,7 @@ const shared: GlobalThemeOverrides = {
     fontSizeMini: '11px',
     fontSizeTiny: '12px',
     fontSizeSmall: '13px',
-    fontSizeMedium: '14px',
+    fontSizeMedium: '13px',
     fontSizeLarge: '15px',
     heightSmall: '30px',
     heightMedium: '34px',

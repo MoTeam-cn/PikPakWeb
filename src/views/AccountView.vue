@@ -7,7 +7,6 @@ import {
   NDescriptionsItem,
   NIcon,
   NInput,
-  NProgress,
   NSkeleton,
   NTag,
   useMessage,
@@ -24,7 +23,6 @@ const code = ref('');
 const activating = ref(false);
 const refreshing = ref(false);
 const inviteLoading = ref(false);
-const inviteLoaded = ref(false);
 
 const quotaPercent = computed(() => {
   const quota = session.quota;
@@ -42,7 +40,13 @@ const vipLabel = computed(() => {
 
 const vipExpiry = computed(() => {
   const raw = session.vip?.expire || '';
-  return raw ? formatDate(new Date(raw).toISOString()) : '—';
+  return raw ? formatDate(new Date(raw).toISOString()).slice(0, 10) : '—';
+});
+
+const vipDays = computed(() => {
+  const raw = session.vip?.expire;
+  if (!raw) return null;
+  return Math.max(0, Math.ceil((new Date(raw).getTime() - Date.now()) / 86400000));
 });
 
 const sessionExpiry = computed(() =>
@@ -52,7 +56,19 @@ const sessionExpiry = computed(() =>
 const usageText = computed(() => {
   const quota = session.quota;
   if (!quota) return '—';
-  return formatBytes(quota.usage) + ' / ' + formatBytes(quota.limit);
+  return formatBytes(quota.usage);
+});
+
+const limitText = computed(() => {
+  const quota = session.quota;
+  if (!quota) return '—';
+  return formatBytes(quota.limit);
+});
+
+const remainText = computed(() => {
+  const quota = session.quota;
+  if (!quota) return '—';
+  return formatBytes(Math.max(0, Number(quota.limit) - Number(quota.usage)));
 });
 
 const trashText = computed(() => {
@@ -98,9 +114,8 @@ async function loadInvite() {
   inviteLoading.value = true;
   try {
     await session.loadInvite();
-    inviteLoaded.value = true;
-  } catch (err) {
-    message.error(err instanceof Error ? err.message : '邀请信息读取失败');
+  } catch {
+    /* 指标卡缺数据时显示占位，不打断页面 */
   } finally {
     inviteLoading.value = false;
   }
@@ -108,81 +123,92 @@ async function loadInvite() {
 
 onMounted(() => {
   if (!session.quota) void session.refreshAccount();
+  if (!session.invite) void loadInvite();
 });
 </script>
 
 <template>
   <div class="page">
-    <div class="path-row">
+    <div class="page-head">
       <span class="page-title">账号</span>
-      <span class="faint">资料、存储与会员状态</span>
+      <span class="page-sub">资料、存储与会员状态</span>
+
       <span class="grow" />
+
       <n-button quaternary circle size="small" :disabled="refreshing" aria-label="刷新账号信息" @click="refresh">
         <template #icon><n-icon :class="{ spin: refreshing }"><refresh-outline /></n-icon></template>
       </n-button>
     </div>
 
-    <div class="account-grid">
-      <div class="stack">
-        <n-card size="small" title="资料">
-          <template #header-extra>
-            <n-tag :type="session.isVip ? 'warning' : 'default'" size="tiny" :bordered="false">{{ vipLabel }}</n-tag>
-          </template>
-
-          <n-descriptions :column="2" label-placement="left" size="small" class="desc">
-            <n-descriptions-item label="昵称">{{ session.displayName }}</n-descriptions-item>
-            <n-descriptions-item label="邮箱">{{ session.user?.email || '—' }}</n-descriptions-item>
-            <n-descriptions-item label="账号等级">{{ session.user?.level || '—' }}</n-descriptions-item>
-            <n-descriptions-item label="会员到期">{{ session.isVip ? vipExpiry : '—' }}</n-descriptions-item>
-            <n-descriptions-item label="登录令牌" :span="2">
-              <span class="mono faint">{{ session.session?.access_token ? session.session.access_token.slice(0, 10) + '…' : '—' }}</span>
-              <span class="faint"> · 到期 {{ sessionExpiry }}</span>
-            </n-descriptions-item>
-          </n-descriptions>
-        </n-card>
-
-        <n-card size="small" title="邀请">
-          <template #header-extra>
-            <n-button size="tiny" quaternary :disabled="inviteLoading" @click="loadInvite">
-              {{ inviteLoaded ? '刷新' : '读取邀请信息' }}
-            </n-button>
-          </template>
-
-          <n-skeleton v-if="inviteLoading && !inviteLoaded" text :repeat="1" />
-          <p v-else-if="inviteLoaded && session.invite" class="invite-line">
-            <span>邀请码 <span class="mono invite-code">{{ inviteCode || '—' }}</span></span>
-            <span class="sep">·</span>
-            <span>已邀请 <span class="mono">{{ inviteCount }}</span> 人</span>
-            <span class="sep">·</span>
-            <span>已获得 <span class="mono">{{ inviteDays }}</span> 天</span>
-          </p>
-          <p v-else class="empty-hint">邀请码与奖励数据按需读取，不占用页面首屏请求。</p>
-        </n-card>
+    <div class="kpi-band">
+      <div class="kpi">
+        <div class="kpi-label">
+          <span>存储空间</span>
+          <span class="mono faint">{{ quotaPercent }}%</span>
+        </div>
+        <div class="kpi-value">
+          {{ usageText }}<span class="unit">/ {{ limitText }}</span>
+        </div>
+        <div class="kpi-track"><i :style="{ width: quotaPercent + '%' }" /></div>
+        <div class="kpi-foot">
+          <span>回收站 {{ trashText }}</span>
+          <span>剩余 {{ remainText }}</span>
+        </div>
       </div>
 
+      <div class="kpi">
+        <div class="kpi-label">
+          <span>会员</span>
+          <n-tag :type="session.isVip ? 'warning' : 'default'" size="tiny" :bordered="false">{{ vipLabel }}</n-tag>
+        </div>
+        <div class="kpi-value">{{ vipExpiry }}</div>
+        <div class="kpi-foot">
+          <span>{{ session.isVip && vipDays !== null ? '剩余 ' + vipDays + ' 天' : '未开通会员' }}</span>
+        </div>
+      </div>
+
+      <div class="kpi">
+        <div class="kpi-label">
+          <span>邀请奖励</span>
+          <span class="mono faint" v-if="inviteLoading">读取中</span>
+        </div>
+        <div class="kpi-value">
+          {{ inviteDays }}<span class="unit">天</span>
+        </div>
+        <div class="kpi-foot">
+          <span>已邀请 {{ inviteCount }} 人</span>
+          <span v-if="inviteCode" class="mono">邀请码 {{ inviteCode }}</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="account-grid">
+      <n-card size="small" title="资料">
+        <template #header-extra>
+          <n-tag :type="session.isVip ? 'warning' : 'default'" size="tiny" :bordered="false">{{ vipLabel }}</n-tag>
+        </template>
+
+        <n-descriptions :column="2" label-placement="left" size="small" class="desc">
+          <n-descriptions-item label="昵称">{{ session.displayName }}</n-descriptions-item>
+          <n-descriptions-item label="邮箱">{{ session.user?.email || '—' }}</n-descriptions-item>
+          <n-descriptions-item label="账号等级">{{ session.user?.level || '—' }}</n-descriptions-item>
+          <n-descriptions-item label="会员到期">{{ session.isVip ? vipExpiry : '—' }}</n-descriptions-item>
+          <n-descriptions-item label="登录令牌" :span="2">
+            <span class="mono faint">{{ session.session?.access_token ? session.session.access_token.slice(0, 10) + '…' : '—' }}</span>
+            <span class="faint"> · 到期 {{ sessionExpiry }}</span>
+          </n-descriptions-item>
+          <n-descriptions-item label="邀请" :span="2">
+            <n-skeleton v-if="inviteLoading && !session.invite" text :repeat="1" style="width: 120px" />
+            <span v-else-if="inviteCode" class="invite-line">
+              <span class="mono">{{ inviteCode }}</span>
+              <span class="faint">· 已邀请 {{ inviteCount }} 人 · 获得 {{ inviteDays }} 天</span>
+            </span>
+            <span v-else class="faint">暂未读取到邀请信息</span>
+          </n-descriptions-item>
+        </n-descriptions>
+      </n-card>
+
       <div class="stack">
-        <n-card size="small" title="存储空间">
-          <template #header-extra>
-            <span class="mono faint">{{ quotaPercent }}%</span>
-          </template>
-
-          <div class="quota-line">
-            <span class="mono usage">{{ usageText }}</span>
-          </div>
-          <n-progress
-            type="line"
-            :percentage="quotaPercent"
-            :height="6"
-            :border-radius="3"
-            :show-indicator="false"
-            class="quota-bar"
-          />
-          <div class="quota-meta">
-            <span>回收站占用 <span class="mono">{{ trashText }}</span></span>
-            <span>剩余 <span class="mono">{{ session.quota ? formatBytes(Number(session.quota.limit) - Number(session.quota.usage)) : '—' }}</span></span>
-          </div>
-        </n-card>
-
         <n-card size="small" title="兑换会员">
           <div class="redeem">
             <n-input v-model:value="code" placeholder="输入兑换码" size="small" @keyup.enter="activate" />
@@ -190,33 +216,34 @@ onMounted(() => {
           </div>
           <p class="empty-hint">兑换成功后会员状态会立即刷新。</p>
         </n-card>
+
+        <n-card size="small" title="会话">
+          <div class="session-row">
+            <span class="faint">当前令牌到期</span>
+            <span class="mono">{{ sessionExpiry }}</span>
+          </div>
+          <p class="empty-hint">令牌过期会自动尝试刷新，无需手动续期。</p>
+        </n-card>
       </div>
     </div>
   </div>
 </template>
 
 <style scoped lang="scss">
-.path-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 30px;
-  flex-wrap: wrap;
-}
-
 .page-title {
   font-size: 14px;
   font-weight: 600;
 }
 
-.faint {
+.page-sub {
   font-size: 11.5px;
+  color: var(--app-text-3);
 }
 
 .account-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 340px;
-  gap: 14px;
+  gap: 12px;
   align-items: start;
 }
 
@@ -224,21 +251,11 @@ onMounted(() => {
   font-size: 12.5px;
 }
 
-.usage {
-  font-size: 15px;
-  color: var(--app-text);
-}
-
-.quota-bar {
-  margin: 10px 0 8px;
-}
-
-.quota-meta {
-  display: flex;
-  justify-content: space-between;
-  gap: 10px;
-  font-size: 11.5px;
-  color: var(--app-text-3);
+.invite-line {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
 }
 
 .redeem {
@@ -250,25 +267,12 @@ onMounted(() => {
   flex: 1;
 }
 
-.invite-line {
+.session-row {
   display: flex;
-  flex-wrap: wrap;
   align-items: baseline;
-  gap: 8px;
-  margin: 4px 0 0;
+  justify-content: space-between;
+  gap: 10px;
   font-size: 12.5px;
-  color: var(--app-text-2);
-}
-
-.invite-code {
-  font-size: 12px;
-  color: var(--app-text);
-  letter-spacing: 0.02em;
-}
-
-.sep {
-  color: var(--app-text-3);
-  opacity: 0.6;
 }
 
 .empty-hint {

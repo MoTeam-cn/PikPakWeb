@@ -3,7 +3,6 @@ import { computed, onMounted, ref } from 'vue';
 import {
   NAlert,
   NButton,
-  NCard,
   NIcon,
   NRadioButton,
   NRadioGroup,
@@ -86,12 +85,12 @@ onMounted(async () => {
 
 <template>
   <div class="page settings-page">
-    <div class="path-row">
+    <div class="page-head">
       <span class="page-title">设置</span>
-      <span class="faint">界面偏好与边缘接口状态</span>
+      <span class="page-sub">界面偏好与边缘接口状态</span>
     </div>
 
-    <n-card size="small" class="settings-card">
+    <div class="settings">
       <section class="section">
         <header class="section-head">
           <h3>外观</h3>
@@ -99,11 +98,13 @@ onMounted(async () => {
         </header>
         <div class="setting-row">
           <span class="row-label">主题</span>
-          <n-radio-group :value="ui.theme" size="small" @update:value="setTheme">
-            <n-radio-button value="light">浅色</n-radio-button>
-            <n-radio-button value="dark">深色</n-radio-button>
-            <n-radio-button value="system">跟随系统</n-radio-button>
-          </n-radio-group>
+          <div class="row-value row-value--tag">
+            <n-radio-group :value="ui.theme" size="small" @update:value="setTheme">
+              <n-radio-button value="light">浅色</n-radio-button>
+              <n-radio-button value="dark">深色</n-radio-button>
+              <n-radio-button value="system">跟随系统</n-radio-button>
+            </n-radio-group>
+          </div>
         </div>
       </section>
 
@@ -114,13 +115,11 @@ onMounted(async () => {
         </header>
         <div class="setting-row">
           <span class="row-label">代理直链</span>
-          <div class="row-value">
+          <div class="row-value row-value--tag">
             <n-switch v-model:value="ui.proxyDownload" size="small" />
-            <span class="row-hint">
-              开启后播放 / 下载经 /api/stream 转发，可绕开 CORS 与来源校验；关闭则直接使用上游直链。
-            </span>
           </div>
         </div>
+        <p class="row-desc">开启后播放 / 下载经 /api/stream 转发，可绕开 CORS 与来源校验；关闭则直接使用上游直链。</p>
       </section>
 
       <section class="section">
@@ -131,7 +130,7 @@ onMounted(async () => {
 
         <div class="setting-row">
           <span class="row-label">服务状态</span>
-          <div class="row-value">
+          <div class="row-value row-value--tag">
             <n-tag v-if="healthInfo" type="success" size="tiny" :bordered="false">
               {{ healthInfo.service }} v{{ healthInfo.version }}
             </n-tag>
@@ -142,7 +141,7 @@ onMounted(async () => {
 
         <div class="setting-row">
           <span class="row-label">直链代理</span>
-          <div class="row-value">
+          <div class="row-value row-value--tag">
             <n-tag :type="healthInfo?.proxy_download ? 'success' : 'warning'" size="tiny" :bordered="false">
               {{ healthInfo?.proxy_download ? '已启用' : '已停用' }}
             </n-tag>
@@ -151,7 +150,7 @@ onMounted(async () => {
 
         <div class="setting-row">
           <span class="row-label">上游代理</span>
-          <div class="row-value">
+          <div class="row-value row-value--tag">
             <n-tag :type="healthInfo?.upstream_proxy ? 'success' : 'default'" size="tiny" :bordered="false">
               {{ healthInfo?.upstream_proxy ? '已启用（PIKPAK_PROXY）' : '直连' }}
             </n-tag>
@@ -160,9 +159,9 @@ onMounted(async () => {
 
         <div class="setting-row">
           <span class="row-label">访问令牌</span>
-          <div class="row-value">
-            <span class="mono">{{ tokenPreview }}</span>
+          <div class="row-value row-value--tag">
             <span class="row-hint">到期 {{ expiry }}</span>
+            <span class="mono">{{ tokenPreview }}</span>
           </div>
         </div>
       </section>
@@ -179,7 +178,7 @@ onMounted(async () => {
 
         <div class="setting-row">
           <span class="row-label">上游出口地区</span>
-          <div class="row-value">
+          <div class="row-value row-value--tag">
             <n-tag v-if="diagnose" :type="diagnose.country_code === 'CN' ? 'error' : 'success'" size="tiny" :bordered="false">
               {{ diagnose.country_code || '未受限' }}
             </n-tag>
@@ -189,7 +188,7 @@ onMounted(async () => {
 
         <div class="setting-row">
           <span class="row-label">人工人机校验</span>
-          <div class="row-value">
+          <div class="row-value row-value--tag">
             <n-tag v-if="diagnose" :type="diagnose.human_captcha_required ? 'warning' : 'success'" size="tiny" :bordered="false">
               {{ diagnose.human_captcha_required ? '上游要求人工过校验' : '不需要' }}
             </n-tag>
@@ -199,7 +198,7 @@ onMounted(async () => {
 
         <div class="setting-row">
           <span class="row-label">登录请求形态</span>
-          <div class="row-value">
+          <div class="row-value row-value--tag">
             <span v-if="diagnose">
               {{ diagnose.auth_mode === 'strict' ? 'strict（alist 形态）' : 'legacy（PikPakWeb 原样）' }}
             </span>
@@ -221,47 +220,43 @@ onMounted(async () => {
         </header>
         <div class="setting-row">
           <span class="row-label">本地数据</span>
-          <div class="row-value">
+          <div class="row-value row-value--tag">
             <n-button size="tiny" type="error" quaternary @click="clearLocal">清除本地数据</n-button>
           </div>
         </div>
       </section>
-    </n-card>
+    </div>
   </div>
 </template>
 
 <style scoped lang="scss">
-.settings-page {
-  max-width: 880px;
-}
-
-.path-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 30px;
-}
-
 .page-title {
   font-size: 14px;
   font-weight: 600;
 }
 
-.faint {
+.page-sub {
   font-size: 11.5px;
+  color: var(--app-text-3);
 }
 
-.settings-card :deep(.n-card-content) {
-  padding: 0;
+.settings {
+  width: 100%;
 }
 
+/* 设置不用「一张大卡包所有行」，改成整页宽的发丝线分区 */
 .section {
-  padding: 16px 18px;
-  border-top: 1px solid var(--app-border-soft);
+  padding: 16px 0 18px;
+  border-bottom: 1px solid var(--app-border-soft);
 }
 
-.section:first-child {
-  border-top: none;
+.section:last-child {
+  border-bottom: none;
+}
+
+/* 分隔线通栏，行内容限制在可读宽度内 */
+.section > * {
+  max-width: 1120px;
 }
 
 .section-head {
@@ -312,6 +307,17 @@ onMounted(async () => {
   flex-wrap: wrap;
   font-size: 12.5px;
   line-height: 30px;
+}
+
+.row-value--tag {
+  justify-content: flex-end;
+}
+
+.row-desc {
+  margin: 0 0 0 112px;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--app-text-3);
 }
 
 .row-hint {

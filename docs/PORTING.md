@@ -322,6 +322,18 @@ POST /api/rpc {"action":"auth.login","params":{"username":"<假邮箱>","passwor
 - **表格**：`FileTable.vue` 是 files / trash 的唯一实现（`mode` prop + 固定 emits），行内动作 hover 才显形，右键菜单用 `n-dropdown trigger="manual"` 定在光标处；render 函数生成的 class 不带 scoped `data-v`，样式必须写在 `:deep()`。空状态不用 `n-empty` 插画，只留一行 12.5px 灰字。
 - **两个踩过的坑**：全局缺 `box-sizing` 会让 `max-width` 卡片实际更宽；`n-input type="textarea"` 的 `autosize` 在表格页会触发 Chrome 的 `ResizeObserver loop` 报错遮罩，改成固定 `:rows` + `resize: vertical`。
 
+## 八点五、第四遍：把「AI 味」逐条抠掉（2026-12-11）
+
+第三版骨架对了，细节仍不对：中文全落在系统字体上、页头还在用 naive 默认导航下划线、页面上没有一处「真实数据 + 真实层级」的信息带。第四遍只改可指认的地方：
+
+- **中文用自托管 Noto SC**：从 claude-gateway 拷来 `src/assets/fonts/noto-sc.css` + 101 个按 unicode-range 切片的 woff2（2.3 MB，浏览器只取命中片），`main.ts` 里紧跟 `main.scss` 之后引入；`theme.ts` 的 `fontFamily` 改为 `Inter, NotoSC, system-ui…`。系统字体在 Windows 上是雅黑，笔画与 Inter 数字不同源，一眼就「不是同一个产品」。
+- **页头去掉下划线**：水平 `n-menu` 激活项改成纯蓝字（`box-shadow: none`），下划线是后台模板的强特征；header 底色用 `color-mix(in srgb, var(--app-bg) 92%, transparent)` + `backdrop-filter: blur(10px)`，行高收到 7px 上下 padding，品牌标改成裸云图标（不再套描边方块）。
+- **页面头统一成一行**：`base.scss` 提供 `.page-head`（标题 14px/600 + `page-sub` 11.5px 灰 + `.grow` + 右侧动作 + `.head-divider` 1px 竖线），文件页是面包屑 + 计数 + 搜索/排序/刷新 + 秒传/离线/新建，回收站/离线/账号是标题 + 一句状态 + 动作。
+- **信息带（KPI）**：文件页三张等宽 `.kpi`（存储空间带 3px 进度条与回收站/剩余、当前目录条数及文件夹/文件构成、会员到期日与剩余天数），账号页同构三张（存储、会员、邀请奖励）。数字全部来自真实接口字段（`about.quota` / `vip.info` / `inviteInfo`），不是装饰图；没有图表库、没有渐变。
+- **列表卡撑满内容区**：`.list-card` 用 flex 列 + `min-height: 0`，卡内 `.n-card-content` 与表格一起 `.file-table` 逐层 `flex:1`，`table-foot` `margin-top:auto` 压到底；空列表时加 `.list-card--empty` 退回自然高度，避免「一大块空壳」。注意 naive-ui 2.45 的卡体类名是 `.n-card-content`，不是 `.n-card__content`。
+- **其余页面**：回收站/离线也改成「页头一行 + 卡内只有表」，动作全部右对齐，刷新按钮统一成 quaternary 圆形；离线 composer 输入框固定 2 行、`resize: none`；账号页资料卡 + 右栏兑换/会话两小卡（邀请改为进入页面静默读取）；设置去掉 880 宽的大卡，改成整页通栏发丝线分区、值右对齐（`.section > *` 限宽 1120 保证可读）；登录卡 392→424，品牌标裸图标 + 17px 名称。
+- **数字口径**：`当前目录` 的文件夹/文件构成用 `files.items` 统计（目录本身构成），不用搜索过滤后的条数，否则「共 4 项 / 0 个文件夹」自相矛盾。
+
 ## 九、本期未移植（留给二期）
 
 - 文件上传（分片 `UPLOAD_TYPE_RESUMABLE` 全流程）

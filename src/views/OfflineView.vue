@@ -201,9 +201,30 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="page">
+    <div class="page-head">
+      <span class="page-title">离线下载</span>
+      <span class="page-sub">
+        <span class="num">{{ pendingCount }}</span> 个进行中 · 每 5 秒同步状态
+      </span>
+
+      <span class="grow" />
+
+      <span class="auto-refresh">
+        <n-switch v-model:value="autoRefresh" size="small" />
+        <span class="faint">自动刷新</span>
+      </span>
+      <span class="head-divider" />
+      <n-button size="small" quaternary type="error" :disabled="!selected.length" @click="confirmDelete(selected)">
+        删除所选
+      </n-button>
+      <n-button quaternary circle size="small" :disabled="loading" aria-label="刷新" @click="load()">
+        <template #icon><n-icon :class="{ spin: loading }"><refresh-outline /></n-icon></template>
+      </n-button>
+    </div>
+
     <n-card size="small" class="composer">
       <template #header>
-        <span>新建离线任务</span>
+        <span>新建任务</span>
       </template>
       <template #header-extra>
         <n-text depth="3" class="hint">每行一条链接，逐条提交</n-text>
@@ -212,8 +233,8 @@ onBeforeUnmount(() => {
       <n-input
         v-model:value="urlText"
         type="textarea"
-        :rows="3"
-        resize="vertical"
+        :rows="2"
+        resize="none"
         placeholder="magnet:?xt=… 或 https://…"
         class="url-input"
       />
@@ -221,30 +242,16 @@ onBeforeUnmount(() => {
       <div class="composer-foot">
         <span class="faint">{{ lineCount }} 条链接</span>
         <span class="grow" />
-        <n-button type="primary" :loading="adding" :disabled="!lineCount" @click="addTasks">提交任务</n-button>
+        <n-button type="primary" size="small" :loading="adding" :disabled="!lineCount" @click="addTasks">提交任务</n-button>
       </div>
     </n-card>
 
-    <n-card size="small" class="list-card" content-style="padding: 0">
-      <template #header>
-        <span>任务列表</span><span class="card-count">{{ tasks.length }}</span>
-        <span v-if="pendingCount" class="card-count">· {{ pendingCount }} 进行中</span>
-      </template>
-      <template #header-extra>
-        <div class="row header-actions">
-          <span class="auto-refresh">
-            <n-switch v-model:value="autoRefresh" size="small" />
-            <span class="faint">自动刷新</span>
-          </span>
-          <n-button quaternary circle size="small" :disabled="loading" aria-label="刷新" @click="load()">
-            <template #icon><n-icon :class="{ spin: loading }"><refresh-outline /></n-icon></template>
-          </n-button>
-          <n-button size="small" quaternary type="error" :disabled="!selected.length" @click="confirmDelete(selected)">
-            删除所选
-          </n-button>
-        </div>
-      </template>
-
+    <n-card
+      size="small"
+      class="list-card"
+      :class="{ 'list-card--empty': !tasks.length }"
+      content-style="padding: 0"
+    >
       <n-text v-if="error" depth="3" class="error-text">{{ error }}</n-text>
 
       <n-data-table
@@ -276,6 +283,24 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped lang="scss">
+.page-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--app-text);
+}
+
+.page-sub {
+  font-size: 11.5px;
+  color: var(--app-text-3);
+}
+
+.head-divider {
+  width: 1px;
+  height: 14px;
+  margin: 0 3px;
+  background: var(--app-border);
+}
+
 .hint {
   font-size: 11.5px;
 }
@@ -292,7 +317,35 @@ onBeforeUnmount(() => {
 }
 
 .list-card {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
   overflow: hidden;
+}
+
+.list-card--empty {
+  flex: 0 0 auto;
+}
+
+.list-card :deep(.n-card-content) {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.list-card :deep(.n-data-table) {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.composer {
+  flex: 0 0 auto;
+}
+
+.table-foot {
+  margin-top: auto;
 }
 
 .header-actions {

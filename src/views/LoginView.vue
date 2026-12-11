@@ -326,11 +326,11 @@ async function submitSignup() {
 
 .login-card {
   width: 100%;
-  max-width: 392px;
+  max-width: 424px;
   display: flex;
   flex-direction: column;
-  padding: 24px 22px 20px;
-  border-radius: 14px;
+  padding: 22px 22px 18px;
+  border-radius: 12px;
   border: 1px solid var(--app-border);
   background: var(--app-surface);
   box-shadow: var(--app-shadow-lg);
@@ -342,21 +342,18 @@ async function submitSignup() {
   gap: 9px;
 }
 
+/* 标志直接是白色图形，不套方块底 */
 .brand-mark {
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 6px;
-  border: 1px solid var(--app-brand);
-  color: var(--app-brand);
+  display: inline-flex;
+  align-items: center;
+  color: var(--app-text);
   flex: none;
 }
 
 .brand-name {
-  font-size: 15.5px;
+  font-size: 17px;
   font-weight: 600;
-  letter-spacing: 0.3px;
+  letter-spacing: 0.2px;
 }
 
 .brand-tag {
@@ -369,13 +366,14 @@ async function submitSignup() {
 }
 
 .login-tagline {
-  margin: 8px 0 4px;
-  font-size: 11.5px;
+  margin: 6px 0 2px;
+  font-size: 12px;
   color: var(--app-text-3);
 }
 
 .login-tabs :deep(.n-tabs-nav) {
-  margin-bottom: 14px;
+  margin-top: 12px;
+  margin-bottom: 16px;
 }
 
 .login-input {

@@ -81,7 +81,7 @@ onBeforeUnmount(offAuthExpired);
   <div class="app-shell">
     <header class="app-header">
       <div class="app-header-row">
-        <span class="brand-mark"><n-icon :size="14"><cloud-outline /></n-icon></span>
+        <span class="brand-mark"><n-icon :size="20"><cloud-outline /></n-icon></span>
         <strong class="brand-name">PikPak Edge</strong>
         <span class="brand-tag mono">非官方</span>
 
@@ -139,14 +139,20 @@ onBeforeUnmount(offAuthExpired);
 
 <style scoped lang="scss">
 .app-shell {
+  display: flex;
+  flex-direction: column;
   min-height: 100vh;
 }
 
+/*
+ * 顶栏照 claude-gateway 的做法：半透明底 + 模糊，滚动时内容从下面穿过去，
+ * 只留一条 1px 分隔线；品牌标志不做成彩色圆角色块。
+ */
 .app-header {
   position: sticky;
   top: 0;
   z-index: 200;
-  background: color-mix(in srgb, var(--app-bg) 88%, transparent);
+  background: color-mix(in srgb, var(--app-bg) 92%, transparent);
   backdrop-filter: blur(10px);
   border-bottom: 1px solid var(--app-border-soft);
 }
@@ -154,22 +160,17 @@ onBeforeUnmount(offAuthExpired);
 .app-header-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
   max-width: 1600px;
   margin: 0 auto;
-  padding: 8px 16px;
+  padding: 7px 20px;
   min-width: 0;
 }
 
 .brand-mark {
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 6px;
-  border: 1px solid var(--app-brand);
-  color: var(--app-brand);
-  flex: none;
+  display: inline-flex;
+  align-items: center;
+  color: var(--app-text);
 }
 
 .brand-name {
@@ -180,17 +181,21 @@ onBeforeUnmount(offAuthExpired);
 }
 
 .brand-tag {
-  color: var(--app-text-3);
-  font-size: 10.5px;
+  margin-left: 1px;
   padding: 1px 5px;
   border: 1px solid var(--app-border);
   border-radius: 4px;
-  line-height: 1.5;
+  color: var(--app-text-3);
+  font-size: 10.5px;
+  line-height: 1.45;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
 }
 
 .quota {
-  color: var(--app-text-3);
-  font-size: 11.5px;
+  color: var(--app-text-2);
+  font-size: 11px;
+  letter-spacing: 0.01em;
   white-space: nowrap;
 }
 
@@ -198,10 +203,9 @@ onBeforeUnmount(offAuthExpired);
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 26px;
-  padding: 0 8px;
+  padding: 3px 6px;
+  border: 0;
   border-radius: 6px;
-  border: 1px solid transparent;
   background: transparent;
   color: var(--app-text-2);
   font: inherit;
@@ -221,7 +225,7 @@ onBeforeUnmount(offAuthExpired);
 .app-header-nav {
   max-width: 1600px;
   margin: 0 auto;
-  padding: 0 16px;
+  padding: 0 10px;
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -231,6 +235,7 @@ onBeforeUnmount(offAuthExpired);
 }
 
 .app-header-nav :deep(.n-menu) {
+  --n-item-height: 34px;
   flex-wrap: nowrap;
 }
 
@@ -242,24 +247,30 @@ onBeforeUnmount(offAuthExpired);
   white-space: nowrap;
 }
 
+/* 选中项只变文字色，不加下划线/底色 —— 下划线是「后台模板」最明显的记号 */
 .app-header-nav :deep(.n-menu-item-content--selected) {
-  box-shadow: inset 0 -2px 0 var(--app-brand);
+  box-shadow: none;
 }
 
 .app-main {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  width: 100%;
   max-width: 1600px;
   margin: 0 auto;
-  padding: 16px 20px;
+  padding: 16px 20px 0;
+  min-height: 0;
 }
 
 @media (max-width: 720px) {
   .app-header-row {
-    gap: 8px;
+    gap: 7px;
     padding: 6px 12px;
   }
 
   .app-header-nav {
-    padding: 0 12px;
+    padding: 0 8px;
   }
 
   .brand-tag,
@@ -268,7 +279,7 @@ onBeforeUnmount(offAuthExpired);
   }
 
   .app-main {
-    padding: 10px;
+    padding: 10px 10px 0;
   }
 }
 </style>

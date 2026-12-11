@@ -102,39 +102,41 @@ onMounted(() => void load());
 
 <template>
   <div class="page">
-    <div class="path-row">
+    <div class="page-head">
       <span class="page-title">回收站</span>
-      <n-text depth="3" class="hint">文件保留 30 天后自动清除</n-text>
+      <span class="page-sub">删除的文件保留 30 天</span>
+
       <span class="grow" />
-      <n-button quaternary circle size="small" :disabled="loading" aria-label="刷新" @click="load()">
-        <template #icon><n-icon :class="{ spin: loading }"><refresh-outline /></n-icon></template>
-      </n-button>
+
+      <div class="row header-actions">
+        <n-button size="small" secondary :disabled="!hasSelection" @click="restore(selected)">
+          <template #icon><n-icon :size="15"><refresh-circle-outline /></n-icon></template>
+          恢复所选
+        </n-button>
+        <n-button
+          size="small"
+          secondary
+          type="error"
+          :disabled="!hasSelection"
+          @click="confirmDelete(selected, '彻底删除', '将彻底删除选中的 ' + selected.length + ' 个项目，删除后无法恢复。')"
+        >
+          <template #icon><n-icon :size="15"><trash-outline /></n-icon></template>
+          彻底删除
+        </n-button>
+        <span class="head-divider" />
+        <n-button size="small" quaternary type="error" :disabled="!items.length" @click="confirmEmpty">清空回收站</n-button>
+        <n-button quaternary circle size="small" :disabled="loading" aria-label="刷新" @click="load()">
+          <template #icon><n-icon :class="{ spin: loading }"><refresh-outline /></n-icon></template>
+        </n-button>
+      </div>
     </div>
 
-    <n-card size="small" class="list-card" content-style="padding: 0">
-      <template #header>
-        <span>已删除</span><span class="card-count">{{ items.length }}</span>
-      </template>
-      <template #header-extra>
-        <div class="row header-actions">
-          <n-button size="small" secondary :disabled="!hasSelection" @click="restore(selected)">
-            <template #icon><n-icon :size="15"><refresh-circle-outline /></n-icon></template>
-            恢复所选
-          </n-button>
-          <n-button
-            size="small"
-            secondary
-            type="error"
-            :disabled="!hasSelection"
-            @click="confirmDelete(selected, '彻底删除', '将彻底删除选中的 ' + selected.length + ' 个项目，删除后无法恢复。')"
-          >
-            <template #icon><n-icon :size="15"><trash-outline /></n-icon></template>
-            彻底删除
-          </n-button>
-          <n-button size="small" quaternary type="error" :disabled="!items.length" @click="confirmEmpty">清空回收站</n-button>
-        </div>
-      </template>
-
+    <n-card
+      size="small"
+      class="list-card"
+      :class="{ 'list-card--empty': !items.length }"
+      content-style="padding: 0"
+    >
       <n-text v-if="error" depth="3" class="error-text">{{ error }}</n-text>
 
       <file-table
@@ -160,11 +162,7 @@ onMounted(() => void load());
 </template>
 
 <style scoped lang="scss">
-.path-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 30px;
+.page-head {
   flex-wrap: wrap;
 }
 
@@ -174,12 +172,46 @@ onMounted(() => void load());
   color: var(--app-text);
 }
 
-.hint {
+.page-sub {
   font-size: 11.5px;
+  color: var(--app-text-3);
+}
+
+.head-divider {
+  width: 1px;
+  height: 14px;
+  margin: 0 3px;
+  background: var(--app-border);
 }
 
 .list-card {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
   overflow: hidden;
+}
+
+.list-card--empty {
+  flex: 0 0 auto;
+}
+
+.list-card :deep(.n-card-content) {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.list-card :deep(.file-table) {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.table-foot {
+  margin-top: auto;
 }
 
 .header-actions {

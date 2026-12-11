@@ -4,6 +4,10 @@
   box-sizing: border-box;
 }
 
+/*
+ * 颜色全部收在中性灰阶里：底色偏冷黑，表面只比底色亮一档，边框靠 1px 细线立起来。
+ * 强调色只出现在「可点的主操作 / 链接 / 选中」上，不铺面积。
+ */
 :root {
   --app-bg: #f7f7f8;
   --app-surface: #ffffff;
@@ -18,7 +22,9 @@
   --app-hover: #f4f6f8;
   --app-shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.05);
   --app-shadow-lg: 0 12px 32px rgba(16, 24, 40, 0.14);
-  --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+  --app-warm: #c58b1f;
+  --font-sans: 'Inter', 'NotoSC', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
 }
 
 html[data-theme='dark'] {
@@ -35,6 +41,7 @@ html[data-theme='dark'] {
   --app-hover: #1e2129;
   --app-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
   --app-shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.55);
+  --app-warm: #e8b339;
 }
 
 html,
@@ -47,7 +54,8 @@ body,
 body {
   background: var(--app-bg);
   color: var(--app-text);
-  font: 13px/1.55 "Inter", "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  font: 13px/1.55 var(--font-sans);
+  font-feature-settings: 'cv05' 1, 'tnum' 0;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   font-synthesis: none;
@@ -71,10 +79,16 @@ body {
 .faint { color: var(--app-text-3); }
 .grow { flex: 1 1 auto; min-width: 8px; }
 
+/*
+ * 页面统一是「竖向 flex + 12px 间距」，main 是 flex 容器，
+ * 这样文件表那类内容少的页面能把卡片撑到底，不会在下面留一屏黑。
+ */
 .page {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
+  min-height: 0;
   padding-bottom: 32px;
 }
 
@@ -101,13 +115,106 @@ body {
   font-weight: 400;
 }
 
-/* 表格底部的一行统计：和表头同一套灰阶，不做第二个“卡中卡” */
+/* 页头：一行小标题 + 右侧操作，比卡片头更轻 */
+.page-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 30px;
+}
+
+.page-title {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.page-sub {
+  color: var(--app-text-3);
+  font-size: 12px;
+}
+
+/* ---------- 顶部指标条：三张小卡，数字是唯一的大字号元素 ---------- */
+.kpi-band {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.kpi {
+  min-width: 0;
+  padding: 12px 14px 11px;
+  border: 1px solid var(--app-border);
+  border-radius: 10px;
+  background: var(--app-surface);
+}
+
+.kpi-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--app-text-2);
+}
+
+.kpi-value {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  margin-top: 5px;
+  font-size: 25px;
+  font-weight: 600;
+  line-height: 1.16;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+}
+
+.kpi-value .unit {
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--app-text-3);
+}
+
+.kpi-track {
+  height: 3px;
+  margin-top: 9px;
+  border-radius: 2px;
+  background: var(--app-border-soft);
+  overflow: hidden;
+}
+
+.kpi-track > i {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--app-brand);
+}
+
+.kpi-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 11.5px;
+  color: var(--app-text-3);
+}
+
+@media (max-width: 720px) {
+  .kpi-band {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* 表格底部的一行统计：和表头同一套灰阶，不做第二个「卡中卡」 */
 .table-foot {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  min-height: 38px;
+  min-height: 36px;
   padding: 0 14px;
   border-top: 1px solid var(--app-border-soft);
   color: var(--app-text-3);
