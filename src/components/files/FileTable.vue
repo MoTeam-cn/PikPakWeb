@@ -20,7 +20,7 @@ import {
   VideocamOutline,
 } from '@vicons/ionicons5';
 import type { PikPakFile } from '@/api/types';
-import { fileKindOf, formatBytes, formatDate, isFolder, type FileKind } from '@/utils/format';
+import { fileKindOf, formatBytes, formatDate, isFolder } from '@/utils/format';
 
 type Mode = 'files' | 'trash';
 type ActionKey = 'copy' | 'move' | 'trash' | 'restore' | 'delete';
@@ -45,7 +45,7 @@ const emit = defineEmits<{
   (e: 'action', key: ActionKey, ids: string[]): void;
 }>();
 
-const ICONS: Record<FileKind, Component> = {
+const ICONS: Record<string, Component> = {
   folder: FolderOutline,
   video: VideocamOutline,
   audio: MusicalNotesOutline,
@@ -55,8 +55,6 @@ const ICONS: Record<FileKind, Component> = {
   other: DocumentOutline,
 };
 
-const iconOf = (file: PikPakFile): Component => ICONS[fileKindOf(file)];
-const iconColor = (file: PikPakFile): string => (isFolder(file) ? '#e8a33d' : '#18a058');
 const idsFor = (file: PikPakFile): string[] =>
   props.selected.includes(file.id) ? props.selected.slice() : [file.id];
 
@@ -116,50 +114,53 @@ function onMore(key: string, file: PikPakFile) {
 }
 
 const columns = computed<DataTableColumns<PikPakFile>>(() => [
-  { type: 'selection', width: 40 },
+  { type: 'selection', width: 44, align: 'center' },
   {
     title: '名称',
     key: 'name',
-    minWidth: 260,
-    render: (file) =>
-      h('div', { style: 'display: flex; align-items: center; gap: 8px; min-width: 0' }, [
-        h(NIcon, { size: 18, color: iconColor(file) }, { default: () => h(iconOf(file)) }),
-        h(
-          'span',
-          {
-            title: file.name,
-            style: 'overflow: hidden; text-overflow: ellipsis; white-space: nowrap',
-          },
-          file.name,
-        ),
-        file.phase && file.phase !== 'PHASE_TYPE_COMPLETE'
-          ? h(NTag, { size: 'small', type: 'warning', bordered: false }, {
-              default: () => String(file.phase || '').replace('PHASE_TYPE_', ''),
-            })
-          : null,
-      ]),
+    minWidth: 300,
+    render: (file) => {
+      const kind = fileKindOf(file);
+      return h('div', { class: 'name-cell' }, [
+        h('span', { class: ['file-icon', 'file-icon--' + kind] }, [
+          h(NIcon, { size: 16 }, { default: () => h(ICONS[kind] || DocumentOutline) }),
+        ]),
+        h('div', { class: 'name-main' }, [
+          h('span', { class: 'name-text', title: file.name }, file.name),
+          file.phase && file.phase !== 'PHASE_TYPE_COMPLETE'
+            ? h(
+                NTag,
+                { size: 'small', type: 'warning', bordered: false, class: 'name-tag' },
+                { default: () => String(file.phase || '').replace('PHASE_TYPE_', '') },
+              )
+            : null,
+        ]),
+      ]);
+    },
   },
   {
     title: '大小',
     key: 'size',
     width: 110,
     align: 'right',
-    render: (file) => (isFolder(file) ? '—' : formatBytes(file.size)),
+    render: (file) =>
+      file ? h('span', { class: 'num-cell' }, isFolder(file) ? '—' : formatBytes(file.size)) : '',
   },
   {
     title: props.mode === 'trash' ? '删除时间' : '修改时间',
     key: 'modified_time',
-    width: 180,
-    render: (file) => formatDate(file.modified_time || file.created_time),
+    width: 172,
+    render: (file) => h('span', { class: 'num-cell time-cell' }, formatDate(file.modified_time || file.created_time)),
   },
   {
     title: '操作',
     key: 'actions',
-    width: 150,
+    width: 148,
     align: 'right',
     render: (file) => {
+      const always = props.mode === 'trash';
       if (props.mode === 'trash') {
-        return h('div', { style: 'display: flex; justify-content: flex-end; gap: 8px' }, [
+        return h('div', { class: 'row-actions row-actions--always' }, [
           h(NButton, { text: true, type: 'primary', size: 'small', onClick: () => emit('action', 'restore', idsFor(file)) }, {
             default: () => '恢复',
           }),
@@ -168,7 +169,7 @@ const columns = computed<DataTableColumns<PikPakFile>>(() => [
           }),
         ]);
       }
-      return h('div', { style: 'display: flex; justify-content: flex-end; gap: 8px; align-items: center' }, [
+      return h('div', { class: ['row-actions', always ? 'row-actions--always' : ''] }, [
         isFolder(file)
           ? h(NButton, { text: true, type: 'primary', size: 'small', onClick: () => emit('open', file) }, {
               default: () => '打开',
@@ -179,7 +180,7 @@ const columns = computed<DataTableColumns<PikPakFile>>(() => [
         h(
           NDropdown,
           { options: moreOptions(file), trigger: 'click', onSelect: (key: string) => onMore(key, file) },
-          { default: () => h(NButton, { text: true, size: 'small' }, { default: () => '更多' }) },
+          { default: () => h(NButton, { text: true, size: 'small', class: 'more-btn' }, { default: () => '更多' }) },
         ),
       ]);
     },
@@ -256,11 +257,11 @@ function rowProps(file: PikPakFile) {
       :checked-row-keys="props.selected"
       :row-props="rowProps"
       :pagination="false"
-      :scroll-x="800"
+      :scroll-x="760"
       @update:checked-row-keys="(keys: Array<string | number>) => emit('update:selected', keys.map(String))"
     >
       <template #empty>
-        <n-empty :description="props.emptyText || '没有数据'" style="padding: 32px 0" />
+        <n-empty :description="props.emptyText || '没有数据'" class="table-empty" />
       </template>
     </n-data-table>
 
@@ -276,3 +277,163 @@ function rowProps(file: PikPakFile) {
     />
   </div>
 </template>
+
+<style scoped lang="scss">
+.file-table {
+  :deep(.n-data-table-th) {
+    height: 38px;
+    font-size: 12px;
+    letter-spacing: 0.02em;
+  }
+
+  :deep(.n-data-table-td) {
+    height: 50px;
+  }
+
+  :deep(.n-data-table-td),
+  :deep(.n-data-table-th) {
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+
+  :deep(.n-data-table-tr) {
+    transition: background-color 0.12s ease;
+  }
+
+  :deep(.n-data-table-tr:hover .row-actions) {
+    opacity: 1;
+  }
+
+  :deep(.n-data-table-empty) {
+    padding: 56px 0;
+  }
+
+  :deep(.name-cell) {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  :deep(.file-icon) {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    flex: none;
+    color: #4e5969;
+    background: #f2f4f8;
+  }
+
+  :deep(.file-icon--folder) {
+    color: #2f6fed;
+    background: #edf3ff;
+  }
+
+  :deep(.file-icon--video) {
+    color: #7c5cff;
+    background: #f1eeff;
+  }
+
+  :deep(.file-icon--audio) {
+    color: #d6336c;
+    background: #fdeef4;
+  }
+
+  :deep(.file-icon--image) {
+    color: #0f9b8e;
+    background: #e8f7f5;
+  }
+
+  :deep(.file-icon--document) {
+    color: #d98324;
+    background: #fdf3e7;
+  }
+
+  :deep(.file-icon--archive) {
+    color: #6b7785;
+    background: #f1f3f6;
+  }
+
+  :deep(.name-main) {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  :deep(.name-text) {
+    font-weight: 500;
+    color: var(--app-text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  :deep(.name-tag) {
+    flex: none;
+  }
+
+  :deep(.num-cell) {
+    font-variant-numeric: tabular-nums;
+    color: var(--app-text-2);
+  }
+
+  :deep(.time-cell) {
+    color: var(--app-text-3);
+  }
+
+  :deep(.row-actions) {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    opacity: 0;
+    transition: opacity 0.12s ease;
+  }
+
+  :deep(.row-actions--always) {
+    opacity: 1;
+  }
+
+  :deep(.table-empty) {
+    padding: 8px 0;
+  }
+}
+
+:global(html[data-theme='dark']) :deep(.file-icon) {
+  background: #222832;
+  color: #9aa6b5;
+}
+
+:global(html[data-theme='dark']) :deep(.file-icon--folder) {
+  background: rgba(76, 141, 255, 0.16);
+  color: #7fb0ff;
+}
+
+:global(html[data-theme='dark']) :deep(.file-icon--video) {
+  background: rgba(124, 92, 255, 0.18);
+  color: #a894ff;
+}
+
+:global(html[data-theme='dark']) :deep(.file-icon--audio) {
+  background: rgba(214, 51, 108, 0.18);
+  color: #ee7ba0;
+}
+
+:global(html[data-theme='dark']) :deep(.file-icon--image) {
+  background: rgba(15, 155, 142, 0.18);
+  color: #52c9bd;
+}
+
+:global(html[data-theme='dark']) :deep(.file-icon--document) {
+  background: rgba(217, 131, 36, 0.18);
+  color: #e5a55c;
+}
+
+:global(html[data-theme='dark']) :deep(.file-icon--archive) {
+  background: #222832;
+  color: #9aa6b5;
+}
+</style>

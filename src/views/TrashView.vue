@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import { NButton, NCard, NFlex, NIcon, NSpace, NText, useDialog, useMessage } from 'naive-ui';
+import { NButton, NIcon, NText, useDialog, useMessage } from 'naive-ui';
 import { RefreshOutline, RefreshCircleOutline, TrashOutline } from '@vicons/ionicons5';
 import { api } from '@/api/client';
 import type { PikPakFile } from '@/api/types';
@@ -101,33 +101,36 @@ onMounted(() => void load());
 </script>
 
 <template>
-  <n-card size="small" :bordered="true">
-    <n-space vertical :size="12">
-      <n-flex align="center" justify="space-between">
-        <n-flex align="center" :size="8">
-          <n-button size="small" secondary :disabled="!hasSelection" @click="restore(selected)">
-            <template #icon><n-icon><refresh-circle-outline /></n-icon></template>
-            恢复所选
-          </n-button>
-          <n-button
-            size="small"
-            type="error"
-            secondary
-            :disabled="!hasSelection"
-            @click="confirmDelete(selected, '彻底删除', '将彻底删除选中的 ' + selected.length + ' 个项目，删除后无法恢复。')"
-          >
-            <template #icon><n-icon><trash-outline /></n-icon></template>
-            彻底删除
-          </n-button>
-          <n-button size="small" type="error" ghost :disabled="!items.length" @click="confirmEmpty">清空回收站</n-button>
-        </n-flex>
-        <n-button quaternary circle size="small" :loading="loading" @click="load()">
-          <template #icon><n-icon><refresh-outline /></n-icon></template>
+  <div class="trash-page">
+    <div class="page-bar">
+      <n-flex align="center" :size="8">
+        <n-button size="small" secondary :disabled="!hasSelection" @click="restore(selected)">
+          <template #icon><n-icon><refresh-circle-outline /></n-icon></template>
+          恢复所选
+        </n-button>
+        <n-button
+          size="small"
+          type="error"
+          secondary
+          :disabled="!hasSelection"
+          @click="confirmDelete(selected, '彻底删除', '将彻底删除选中的 ' + selected.length + ' 个项目，删除后无法恢复。')"
+        >
+          <template #icon><n-icon><trash-outline /></n-icon></template>
+          彻底删除
+        </n-button>
+        <n-button size="small" type="error" quaternary :disabled="!items.length" @click="confirmEmpty">清空回收站</n-button>
+      </n-flex>
+      <n-flex align="center" :size="8">
+        <n-text depth="3" class="hint">文件保留 30 天后自动清除</n-text>
+        <n-button quaternary circle size="small" :disabled="loading" aria-label="刷新" @click="load()">
+          <template #icon><n-icon :class="{ spin: loading }"><refresh-outline /></n-icon></template>
         </n-button>
       </n-flex>
+    </div>
 
-      <n-text v-if="error" type="error">{{ error }}</n-text>
+    <n-text v-if="error" type="error" class="error-text">{{ error }}</n-text>
 
+    <div class="surface">
       <file-table
         mode="trash"
         :files="items"
@@ -137,11 +140,64 @@ onMounted(() => void load());
         @update:selected="selected = $event"
         @action="onAction"
       />
-
-      <n-flex align="center" justify="space-between">
-        <n-text depth="3">共 {{ items.length }} 项 · 回收站中的文件保留 30 天后自动清除</n-text>
-        <n-button v-if="nextToken" size="small" :loading="loading" @click="load(nextToken)">加载更多</n-button>
-      </n-flex>
-    </n-space>
-  </n-card>
+      <div class="surface-foot">
+        <span>共 {{ items.length }} 项</span>
+        <n-button v-if="nextToken" size="small" quaternary :loading="loading" @click="load(nextToken)">加载更多</n-button>
+      </div>
+    </div>
+  </div>
 </template>
+
+<style scoped lang="scss">
+.trash-page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.page-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.spin {
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.hint {
+  font-size: 12px;
+}
+
+.error-text {
+  font-size: 13px;
+}
+
+.surface {
+  background: var(--app-surface);
+  border: 1px solid var(--app-border);
+  border-radius: 10px;
+  box-shadow: var(--app-shadow-sm);
+  overflow: hidden;
+}
+
+.surface-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 42px;
+  padding: 0 14px;
+  border-top: 1px solid var(--app-border-soft);
+  font-size: 12px;
+  color: var(--app-text-3);
+  font-variant-numeric: tabular-nums;
+}
+</style>

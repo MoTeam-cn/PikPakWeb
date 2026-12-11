@@ -297,23 +297,28 @@ POST /api/rpc {"action":"auth.login","params":{"username":"<假邮箱>","passwor
 
 - **单击文件夹 = 进入**，单击文件 = 选中，双击文件 = 预览；Ctrl/⌘ 单击多选
 - 悬停行显示「预览 / 下载 / 更多」，右键出完整菜单（打开、下载、重命名、复制到、移动到、移入回收站）
-- 工具栏拆成「导航条」（面包屑 + 搜索 + 排序 + 刷新）与「动作条」（新建/离线/秒传；
-  有选中项时自动切成 打开/下载/重命名/复制移动/删除）
+- 工具栏：上方动作行（新建文件夹 / 离线下载 / 秒传导入），右侧搜索 + 排序 + 刷新；选中文件后
+  在内容区底部浮出操作条（打开 / 下载 / 重命名 / 复制移动 / 移入回收站 / 取消）
 - 键盘：`Backspace` 返回上级、`Enter` 打开选中、`Delete` 移入回收站、`F2` 重命名
-- 空目录、空回收站、出错都有带按钮的空状态；底部固定显示「共 N 项 / 已选 M 项」
+- 空目录、空回收站、出错都有空状态；表格表面底部显示「共 N 项 · 已选 M 项」
 - 回收站每行直接给「恢复 / 删除」，不用先勾选再点顶部按钮
 - 人机校验改成应用内弹窗（iframe 内嵌校验页），过完校验自动回传 token 并自动重登
 
-## 八、UI 层：naive-ui 原生布局（2026-12-11 重做）
+## 八、UI 层：naive-ui 原生组件 + 一层克制的设计 token（2026-12-11 二次重做）
 
-第一版页面是手搓 div + 自定义 SCSS 变量（`--pe-*`）+ 自建工具栏 / 自建网格视图，观感与 naive-ui 的默认规范脱节。现在整层重做：
+第一版是手搓 div + `--pe-*` 变量 + 自建工具栏 / 网格，偏离 naive 规范；第二版走到另一头，只套 naive 默认主题，页面清一色「`n-card` + `n-data-table`」，观感公式化。现在定型为「原生组件 + 一层自有设计系统」：
 
-- **外壳**：`n-layout has-sider position="absolute"` + `n-layout-sider`（240 / 折叠 64，`show-trigger`）+ `n-menu`；sider 底部是 `n-progress` 容量条；`n-layout-header` 56px 放路由标题、VIP `n-tag`、主题切换、用户 `n-dropdown`。
-- **主题**：`n-config-provider` 只切 `darkTheme` + `zhCN/dateZhCN`，没有 `themeOverrides`；`ui` store 只存 `theme/collapsed/proxyDownload`，持久化到 `pikpak-edge.prefs.v1`。
-- **页面**：统一 `n-card`（`size="small"`）+ 卡头工具条 + `n-data-table`（`size="small"`、`scroll-x`、`#empty` 用 `n-empty`）；错误用 `n-alert`；反馈走 `useMessage / useDialog / useNotification`。
-- **对话框**：`n-modal preset="card"` + `n-form / n-form-item`，删掉了自建 modal 类与自定义遮罩。
-- **样式**：`src/styles/` 只剩 `base.scss`（reset + 系统字体栈）与 `main.scss`；组件内 scoped 样式只做布局（flex / gap / height / padding），不写颜色、阴影、渐变、自定义变量。
-- **网格视图**：已删除。原来手搓的方格卡片不符合 naive 规范；要恢复就用 `n-grid` + `n-gi`——注意 `n-grid` 只渲染 `n-gi` 子节点，直接塞 `n-card` 会被静默丢弃。
+- **主题交给 naive**：`src/styles/theme.ts` 导出 `themeOverrides(isDark)`，在 `App.vue` 的 `n-config-provider` 上同时挂 `:theme`（`darkTheme`）与 `:theme-overrides`；颜色、圆角、字号、行高、字重全部走 naive token（`common / Layout / Menu / Card / DataTable / Button / Input / Dropdown`），组件本身不改样式。
+- **自有 token 只做表面**：`base.scss` 暴露 `--app-bg / --app-surface / --app-border / --app-text(-2/-3) / --app-brand / --app-shadow-*`，浅色与深色分别取值（`html[data-theme='dark']`），只给少数非 naive 表面（表格外框、页脚、统计块、登录品牌栏）使用；字体栈统一 Inter + HarmonyOS Sans SC + PingFang SC。
+- **外壳**：`n-layout has-sider` 236 / 折叠 68；sider 顶部品牌块 + 分组 `n-menu`（文件 / 传输 / 账户），折叠时把 group 拍平成纯图标项（naive 折叠态仍会显示 group 标题，必须自己拍平），底部 `n-progress` 容量块折叠时隐藏。header 56px：`/files` 显示可点击 `n-breadcrumb`，其余路由显示标题；右侧 VIP `n-tag`、主题切换、用户 `n-dropdown`。
+- **页面构图按内容走，不再一页一卡**：
+  - 文件 / 回收站：无 `n-card` 的表格表面（1px 边框 + 圆角 10 + 轻阴影），「共 N 项」页脚在表面内部；
+  - 离线下载：上方输入区（标题 + 说明 + `n-input type="textarea"` + 链接计数与主按钮）+ 下方任务表面（`n-data-table` 行内状态 `n-tag`、`n-progress`、图标色块）；
+  - 账号：资料 hero + 三块统计（容量进度 / 会员到期 / 回收站占用）+ 两列面板 + 整行邀请面板，键值行用 `n-descriptions`；
+  - 设置：单个设置表面内用 `border-top` 分区，左 label 右控件，不再堆 `n-card`；
+  - 登录：46% 深色品牌侧栏（标题、说明、三条能力）+ 右侧 356px 表单列，`n-tabs` 切登录 / 注册三步。
+- **表格**：`FileTable.vue` 仍是 files / trash 的唯一实现（`mode` prop + 固定 emits）；图标色块、行内动作、右键菜单的样式都写在 `:deep()` 里——render 函数生成的 class 不带 scoped 的 `data-v`，直接写 scoped 规则不生效。
+- **交互**：选择浮条固定在内容区底部居中（随 sider 折叠偏移，`width: max-content` 否则被 `n-card` 的 `width:100%` 拉满）；行内动作只在悬停时显形；刷新按钮用自转图标而不是 `n-button :loading`（小圆钮上 loading 会撑出异常大的转圈）。
 
 ## 九、本期未移植（留给二期）
 

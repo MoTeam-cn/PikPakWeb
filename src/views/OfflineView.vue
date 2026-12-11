@@ -2,16 +2,12 @@
 import { computed, h, onBeforeUnmount, onMounted, ref } from 'vue';
 import {
   NButton,
-  NCard,
   NDataTable,
   NEmpty,
   NFlex,
-  NForm,
-  NFormItem,
   NIcon,
   NInput,
   NProgress,
-  NSpace,
   NSwitch,
   NTag,
   NText,
@@ -38,6 +34,13 @@ const error = ref('');
 let timer: number | undefined;
 
 const pendingCount = computed(() => tasks.value.filter((task) => task.phase !== 'PHASE_TYPE_COMPLETE').length);
+const lineCount = computed(
+  () =>
+    urlText.value
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean).length,
+);
 
 const PHASE_META: Record<string, { label: string; type: 'default' | 'info' | 'success' | 'warning' | 'error' }> = {
   PHASE_TYPE_PENDING: { label: '排队中', type: 'default' },
@@ -118,25 +121,25 @@ function confirmDelete(ids: string[]) {
 }
 
 const columns = computed<DataTableColumns<OfflineTask>>(() => [
-  { type: 'selection' },
+  { type: 'selection', width: 44, align: 'center' },
   {
     title: '名称',
     key: 'name',
-    minWidth: 240,
-    render: (task) =>
-      h('div', { style: 'display: flex; align-items: center; gap: 8px; min-width: 0' }, [
-        h(NIcon, { size: 18, color: '#18a058' }, { default: () => h(CloudDownloadOutline) }),
-        h(
-          'span',
-          { title: task.name, style: 'overflow: hidden; text-overflow: ellipsis; white-space: nowrap' },
-          task.name || '未命名任务',
-        ),
-      ]),
+    minWidth: 260,
+    render: (task) => {
+      const meta = phaseMeta(task.phase);
+      return h('div', { class: 'task-cell' }, [
+        h('span', { class: ['task-icon', 'task-icon--' + meta.type] }, [
+          h(NIcon, { size: 15 }, { default: () => h(CloudDownloadOutline) }),
+        ]),
+        h('span', { class: 'task-name', title: task.name }, task.name || '未命名任务'),
+      ]);
+    },
   },
   {
     title: '状态',
     key: 'phase',
-    width: 110,
+    width: 104,
     render: (task) => {
       const meta = phaseMeta(task.phase);
       return h(NTag, { size: 'small', type: meta.type, bordered: false }, { default: () => meta.label });
@@ -145,37 +148,39 @@ const columns = computed<DataTableColumns<OfflineTask>>(() => [
   {
     title: '大小',
     key: 'file_size',
-    width: 110,
+    width: 104,
     align: 'right',
-    render: (task) => formatBytes(task.file_size),
+    render: (task) => h('span', { class: 'num-cell' }, formatBytes(task.file_size)),
   },
   {
     title: '进度',
     key: 'progress',
-    width: 180,
+    width: 176,
     render: (task) => {
       const percent = progressOf(task);
       const status = task.phase === 'PHASE_TYPE_ERROR' ? 'error' : task.phase === 'PHASE_TYPE_COMPLETE' ? 'success' : 'default';
-      return h(NProgress, {
-        type: 'line',
-        percentage: percent,
-        height: 8,
-        status,
-        showIndicator: false,
-        style: 'margin-top: 6px',
-      });
+      return h('div', { class: 'progress-cell' }, [
+        h(NProgress, {
+          type: 'line',
+          percentage: percent,
+          height: 6,
+          status,
+          showIndicator: false,
+        }),
+        h('span', { class: 'progress-num' }, percent.toFixed(0) + '%'),
+      ]);
     },
   },
   {
     title: '创建时间',
     key: 'created_time',
-    width: 180,
-    render: (task) => formatDate(task.created_time),
+    width: 168,
+    render: (task) => h('span', { class: 'num-cell time-cell' }, formatDate(task.created_time)),
   },
   {
     title: '操作',
     key: 'actions',
-    width: 80,
+    width: 76,
     align: 'right',
     render: (task) =>
       h(
@@ -199,57 +204,309 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <n-space vertical :size="16">
-    <n-card size="small" title="添加离线任务">
-      <n-form>
-        <n-form-item label="下载链接（每行一条，支持磁力链接 / HTTP / ED2K）" :show-feedback="false">
-          <n-input
-            v-model:value="urlText"
-            type="textarea"
-            :autosize="{ minRows: 3, maxRows: 6 }"
-            placeholder="magnet:?xt=urn:btih:..."
-          />
-        </n-form-item>
-        <n-flex justify="end">
-          <n-button type="primary" :loading="adding" @click="addTasks">提交任务</n-button>
-        </n-flex>
-      </n-form>
-    </n-card>
+  <div class="offline-page">
+    <section class="composer">
+      <div class="composer-head">
+        <span class="composer-title">新建离线任务</span>
+        <span class="composer-hint">每行一条，支持磁力链接 / HTTP / ED2K</span>
+      </div>
+      <n-input
+        v-model:value="urlText"
+        type="textarea"
+        :autosize="{ minRows: 3, maxRows: 6 }"
+        placeholder="magnet:?xt=urn:btih:..."
+        class="composer-input"
+      />
+      <div class="composer-foot">
+        <span class="composer-count">{{ lineCount }} 条链接</span>
+        <n-button type="primary" size="small" :loading="adding" @click="addTasks">提交任务</n-button>
+      </div>
+    </section>
 
-    <n-card size="small" title="任务列表">
-      <template #header-extra>
-        <n-flex align="center" :size="12">
-          <n-text depth="3">自动刷新</n-text>
-          <n-switch v-model:value="autoRefresh" size="small" />
-          <n-text depth="3">{{ pendingCount }} 个进行中</n-text>
-          <n-button quaternary circle size="small" :loading="loading" @click="load()">
-            <template #icon><n-icon><refresh-outline /></n-icon></template>
-          </n-button>
-          <n-button size="small" type="error" secondary :disabled="!selected.length" @click="confirmDelete(selected)">
-            <template #icon><n-icon><trash-outline /></n-icon></template>
-            删除所选
-          </n-button>
-        </n-flex>
-      </template>
+    <div class="list-head">
+      <div class="list-title">
+        任务列表
+        <span class="list-count">{{ tasks.length }}</span>
+        <span v-if="pendingCount" class="list-pending">· {{ pendingCount }} 个进行中</span>
+      </div>
+      <n-flex align="center" :size="10">
+        <n-text depth="3" class="hint">自动刷新</n-text>
+        <n-switch v-model:value="autoRefresh" size="small" />
+        <n-button quaternary circle size="small" :disabled="loading" aria-label="刷新" @click="load()">
+          <template #icon><n-icon :class="{ spin: loading }"><refresh-outline /></n-icon></template>
+        </n-button>
+        <n-button size="small" type="error" secondary :disabled="!selected.length" @click="confirmDelete(selected)">
+          <template #icon><n-icon><trash-outline /></n-icon></template>
+          删除所选
+        </n-button>
+      </n-flex>
+    </div>
 
-      <n-space vertical :size="12">
-        <n-text v-if="error" type="error">{{ error }}</n-text>
-        <n-data-table
-          size="small"
-          :columns="columns"
-          :data="tasks"
-          :loading="loading"
-          :row-key="(task: OfflineTask) => task.id"
-          :checked-row-keys="selected"
-          :pagination="false"
-          :scroll-x="900"
-          @update:checked-row-keys="(keys: Array<string | number>) => (selected = keys.map(String))"
-        >
-          <template #empty>
-            <n-empty description="暂无离线任务" style="padding: 32px 0" />
-          </template>
-        </n-data-table>
-      </n-space>
-    </n-card>
-  </n-space>
+    <n-text v-if="error" type="error" class="error-text">{{ error }}</n-text>
+
+    <div class="surface">
+      <n-data-table
+        size="small"
+        :columns="columns"
+        :data="tasks"
+        :loading="loading"
+        :row-key="(task: OfflineTask) => task.id"
+        :checked-row-keys="selected"
+        :pagination="false"
+        :scroll-x="900"
+        @update:checked-row-keys="(keys: Array<string | number>) => (selected = keys.map(String))"
+      >
+        <template #empty>
+          <n-empty description="暂无离线任务" class="tasks-empty" />
+        </template>
+      </n-data-table>
+      <div class="surface-foot">
+        <span>共 {{ tasks.length }} 个任务</span>
+        <span>每 5 秒同步一次状态</span>
+      </div>
+    </div>
+  </div>
 </template>
+
+<style scoped lang="scss">
+.offline-page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.composer {
+  background: var(--app-surface);
+  border: 1px solid var(--app-border);
+  border-radius: 10px;
+  box-shadow: var(--app-shadow-sm);
+  padding: 14px 16px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.composer-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.composer-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--app-text);
+}
+
+.composer-hint {
+  font-size: 12px;
+  color: var(--app-text-3);
+}
+
+.composer-input {
+  :deep(.n-input__textarea-el) {
+    line-height: 1.7;
+  }
+}
+
+.composer-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.composer-count {
+  font-size: 12px;
+  color: var(--app-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-top: 2px;
+}
+
+.list-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--app-text);
+}
+
+.list-count {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--app-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.list-pending {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--app-brand);
+}
+
+.spin {
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.hint {
+  font-size: 12px;
+}
+
+.error-text {
+  font-size: 13px;
+}
+
+.surface {
+  background: var(--app-surface);
+  border: 1px solid var(--app-border);
+  border-radius: 10px;
+  box-shadow: var(--app-shadow-sm);
+  overflow: hidden;
+
+  :deep(.n-data-table-th) {
+    height: 38px;
+    font-size: 12px;
+    letter-spacing: 0.02em;
+  }
+
+  :deep(.n-data-table-td) {
+    height: 52px;
+  }
+
+  :deep(.n-data-table-td),
+  :deep(.n-data-table-th) {
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+
+  :deep(.task-cell) {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  :deep(.task-icon) {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    flex: none;
+    background: #f2f4f8;
+    color: #6b7785;
+  }
+
+  :deep(.task-icon--info) {
+    background: #edf3ff;
+    color: #2f6fed;
+  }
+
+  :deep(.task-icon--success) {
+    background: #e9f7f1;
+    color: #18a06f;
+  }
+
+  :deep(.task-icon--error) {
+    background: #fdeef0;
+    color: #e5484d;
+  }
+
+  :deep(.task-icon--warning) {
+    background: #fdf3e7;
+    color: #d98324;
+  }
+
+  :deep(.task-name) {
+    font-weight: 500;
+    color: var(--app-text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  :deep(.num-cell) {
+    font-variant-numeric: tabular-nums;
+    color: var(--app-text-2);
+  }
+
+  :deep(.time-cell) {
+    color: var(--app-text-3);
+  }
+
+  :deep(.progress-cell) {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  :deep(.progress-cell .n-progress) {
+    flex: 1;
+    margin: 0;
+  }
+
+  :deep(.progress-num) {
+    width: 34px;
+    text-align: right;
+    font-size: 12px;
+    color: var(--app-text-3);
+    font-variant-numeric: tabular-nums;
+  }
+
+  :deep(.tasks-empty) {
+    padding: 48px 0;
+  }
+}
+
+.surface-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 40px;
+  padding: 0 14px;
+  border-top: 1px solid var(--app-border-soft);
+  font-size: 12px;
+  color: var(--app-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+:global(html[data-theme='dark']) .surface {
+  :deep(.task-icon) {
+    background: #222832;
+  }
+
+  :deep(.task-icon--info) {
+    background: rgba(76, 141, 255, 0.16);
+    color: #7fb0ff;
+  }
+
+  :deep(.task-icon--success) {
+    background: rgba(61, 190, 139, 0.16);
+    color: #52caa4;
+  }
+
+  :deep(.task-icon--error) {
+    background: rgba(240, 101, 107, 0.16);
+    color: #f08a8f;
+  }
+
+  :deep(.task-icon--warning) {
+    background: rgba(229, 165, 74, 0.16);
+    color: #e5b070;
+  }
+}
+</style>

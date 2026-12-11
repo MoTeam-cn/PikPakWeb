@@ -181,112 +181,135 @@ async function submitSignup() {
 
 <template>
   <div class="login-page">
-    <n-card class="login-card" :bordered="true">
-      <n-flex vertical align="center" :size="2" style="margin-bottom: 16px">
-        <n-icon :size="30" color="#18a058"><cloud-outline /></n-icon>
-        <n-text strong style="font-size: 18px; line-height: 1.4">PikPak Edge</n-text>
-        <n-text depth="3" style="font-size: 12px">PikPak 第三方网页客户端</n-text>
-      </n-flex>
+    <section class="brand-panel">
+      <div class="brand-top">
+        <span class="brand-mark">
+          <n-icon :size="18"><cloud-outline /></n-icon>
+        </span>
+        <span class="brand-word">PikPak<em>Edge</em></span>
+      </div>
 
-      <n-tabs v-model:value="tab" type="line" animated>
-        <n-tab-pane name="login" tab="登录">
-          <n-form label-placement="top" @submit.prevent="submitLogin">
-            <n-form-item label="邮箱 / 手机号">
-              <n-input v-model:value="loginForm.username" placeholder="you@example.com" autofocus />
-            </n-form-item>
-            <n-form-item label="密码">
-              <n-input
-                v-model:value="loginForm.password"
-                type="password"
-                show-password-on="click"
-                placeholder="登录密码"
-                @keyup.enter="submitLogin"
-              />
-            </n-form-item>
+      <div class="brand-body">
+        <h1 class="brand-title">PikPak 第三方<br />网页客户端</h1>
+        <p class="brand-desc">
+          跑在自己的边缘函数上：文件浏览、离线下载、回收站、会员信息，全部经由你的域名转发。
+        </p>
+        <ul class="brand-list">
+          <li>无状态转发，令牌只留在本机浏览器</li>
+          <li>Cloudflare Pages 与 EdgeOne Makers 同一份核心</li>
+          <li>登录、刷新、直链与官方接口保持一致</li>
+        </ul>
+      </div>
 
-            <n-alert v-if="captchaFromCallback" type="success" :bordered="false" style="margin-bottom: 12px">
-              人机校验已通过，captcha_token 已自动填入。
-            </n-alert>
+      <div class="brand-foot">非官方客户端 · 服务端不落库</div>
+    </section>
 
-            <n-alert v-if="loginError" type="error" :bordered="false" style="margin-bottom: 12px">
-              <div>{{ loginError }}</div>
-              <div v-if="regionBlocked" style="margin-top: 8px; line-height: 1.7">
-                <n-text depth="2" style="font-size: 13px">
-                  PikPak 的登录接口按出口 IP 所属地区限制，当前环境被判定为受限地区，会返回
-                  invalid_grant: AccessProhibited，与账号密码无关。
-                </n-text>
-                <div v-if="diagnoseNote">
-                  <n-text depth="3" style="font-size: 12px">{{ diagnoseNote }}</n-text>
+    <section class="form-panel">
+      <div class="form-box">
+        <header class="form-head">
+          <h2 class="form-title">登录</h2>
+          <p class="form-sub">使用 PikPak 账号继续</p>
+        </header>
+
+        <n-tabs v-model:value="tab" type="line" animated>
+          <n-tab-pane name="login" tab="登录">
+            <n-form label-placement="top" @submit.prevent="submitLogin">
+              <n-form-item label="邮箱 / 手机号">
+                <n-input v-model:value="loginForm.username" placeholder="you@example.com" autofocus />
+              </n-form-item>
+              <n-form-item label="密码">
+                <n-input
+                  v-model:value="loginForm.password"
+                  type="password"
+                  show-password-on="click"
+                  placeholder="登录密码"
+                  @keyup.enter="submitLogin"
+                />
+              </n-form-item>
+
+              <n-alert v-if="captchaFromCallback" type="success" :bordered="false" style="margin-bottom: 12px">
+                人机校验已通过，captcha_token 已自动填入。
+              </n-alert>
+
+              <n-alert v-if="loginError" type="error" :bordered="false" style="margin-bottom: 12px">
+                <div>{{ loginError }}</div>
+                <div v-if="regionBlocked" style="margin-top: 8px; line-height: 1.7">
+                  <n-text depth="2" style="font-size: 13px">
+                    PikPak 的登录接口按出口 IP 所属地区限制，当前环境被判定为受限地区，会返回
+                    invalid_grant: AccessProhibited，与账号密码无关。
+                  </n-text>
+                  <div v-if="diagnoseNote">
+                    <n-text depth="3" style="font-size: 12px">{{ diagnoseNote }}</n-text>
+                  </div>
+                  <n-text depth="3" style="display: block; margin-top: 4px; font-size: 12px">
+                    解决方式：部署到境外边缘节点（Cloudflare Pages / EdgeOne Makers），或本地用 PIKPAK_PROXY 指向境外代理。
+                  </n-text>
                 </div>
-                <n-text depth="3" style="display: block; margin-top: 4px; font-size: 12px">
-                  解决方式：部署到境外边缘节点（Cloudflare Pages / EdgeOne Makers），或本地用 PIKPAK_PROXY 指向境外代理。
-                </n-text>
-              </div>
-              <div v-if="captchaUrl" style="margin-top: 8px">
-                <n-button tag="a" :href="captchaUrl" target="_blank" size="tiny" type="primary" secondary>
-                  打开人机校验页
-                </n-button>
-                <n-text depth="3" style="display: block; margin-top: 6px; font-size: 12px">
-                  在新标签页过完校验会跳回本站 /captcha-callback 并自动回填 token。
-                </n-text>
-                <n-input v-model:value="captchaToken" size="small" placeholder="captcha_token（可留空）" style="margin-top: 6px" />
-              </div>
+                <div v-if="captchaUrl" style="margin-top: 8px">
+                  <n-button tag="a" :href="captchaUrl" target="_blank" size="tiny" type="primary" secondary>
+                    打开人机校验页
+                  </n-button>
+                  <n-text depth="3" style="display: block; margin-top: 6px; font-size: 12px">
+                    在新标签页过完校验会跳回本站 /captcha-callback 并自动回填 token。
+                  </n-text>
+                  <n-input v-model:value="captchaToken" size="small" placeholder="captcha_token（可留空）" style="margin-top: 6px" />
+                </div>
+              </n-alert>
+
+              <n-button type="primary" block :loading="loginLoading" attr-type="submit">登录</n-button>
+            </n-form>
+          </n-tab-pane>
+
+          <n-tab-pane name="register" tab="注册账号">
+            <n-steps :current="step + 1" size="small" style="margin-bottom: 18px">
+              <n-step title="邮箱" />
+              <n-step title="验证码" />
+              <n-step title="密码" />
+            </n-steps>
+
+            <n-form v-if="step === 0" label-placement="top" @submit.prevent="sendCode">
+              <n-form-item label="邮箱地址">
+                <n-input v-model:value="reg.email" placeholder="you@example.com" autofocus />
+              </n-form-item>
+              <n-button type="primary" block :loading="regLoading" @click="sendCode">发送验证码</n-button>
+            </n-form>
+
+            <n-form v-else-if="step === 1" label-placement="top" @submit.prevent="verifyCode">
+              <n-form-item :label="'发送至 ' + reg.email + ' 的 6 位验证码'">
+                <n-input v-model:value="reg.code" placeholder="000000" maxlength="6" autofocus @keyup.enter="verifyCode" />
+              </n-form-item>
+              <n-flex :size="8">
+                <n-button quaternary @click="step = 0">上一步</n-button>
+                <n-button type="primary" style="flex: 1" :loading="regLoading" @click="verifyCode">校验验证码</n-button>
+              </n-flex>
+            </n-form>
+
+            <n-form v-else label-placement="top" @submit.prevent="submitSignup">
+              <n-form-item label="设置登录密码（至少 8 位）">
+                <n-input
+                  v-model:value="reg.password"
+                  type="password"
+                  show-password-on="click"
+                  placeholder="至少 8 位"
+                  autofocus
+                  @keyup.enter="submitSignup"
+                />
+              </n-form-item>
+              <n-flex :size="8">
+                <n-button quaternary @click="step = 1">上一步</n-button>
+                <n-button type="primary" style="flex: 1" :loading="regLoading" @click="submitSignup">完成注册</n-button>
+              </n-flex>
+            </n-form>
+
+            <n-alert v-if="regError" type="error" :bordered="false" style="margin-top: 12px">
+              {{ regError }}
             </n-alert>
+          </n-tab-pane>
+        </n-tabs>
 
-            <n-button type="primary" block :loading="loginLoading" attr-type="submit">登录</n-button>
-          </n-form>
-          <n-text depth="3" style="display: block; margin-top: 12px; font-size: 12px">
-            密码只经本站边缘函数转发给 PikPak 官方接口，不写入任何存储。
-          </n-text>
-        </n-tab-pane>
-
-        <n-tab-pane name="register" tab="注册账号">
-          <n-steps :current="step + 1" size="small" style="margin-bottom: 18px">
-            <n-step title="邮箱" />
-            <n-step title="验证码" />
-            <n-step title="密码" />
-          </n-steps>
-
-          <n-form v-if="step === 0" label-placement="top" @submit.prevent="sendCode">
-            <n-form-item label="邮箱地址">
-              <n-input v-model:value="reg.email" placeholder="you@example.com" autofocus />
-            </n-form-item>
-            <n-button type="primary" block :loading="regLoading" @click="sendCode">发送验证码</n-button>
-          </n-form>
-
-          <n-form v-else-if="step === 1" label-placement="top" @submit.prevent="verifyCode">
-            <n-form-item :label="'发送至 ' + reg.email + ' 的 6 位验证码'">
-              <n-input v-model:value="reg.code" placeholder="000000" maxlength="6" autofocus @keyup.enter="verifyCode" />
-            </n-form-item>
-            <n-flex :size="8">
-              <n-button quaternary @click="step = 0">上一步</n-button>
-              <n-button type="primary" style="flex: 1" :loading="regLoading" @click="verifyCode">校验验证码</n-button>
-            </n-flex>
-          </n-form>
-
-          <n-form v-else label-placement="top" @submit.prevent="submitSignup">
-            <n-form-item label="设置登录密码（至少 8 位）">
-              <n-input
-                v-model:value="reg.password"
-                type="password"
-                show-password-on="click"
-                placeholder="至少 8 位"
-                autofocus
-                @keyup.enter="submitSignup"
-              />
-            </n-form-item>
-            <n-flex :size="8">
-              <n-button quaternary @click="step = 1">上一步</n-button>
-              <n-button type="primary" style="flex: 1" :loading="regLoading" @click="submitSignup">完成注册</n-button>
-            </n-flex>
-          </n-form>
-
-          <n-alert v-if="regError" type="error" :bordered="false" style="margin-top: 12px">
-            {{ regError }}
-          </n-alert>
-        </n-tab-pane>
-      </n-tabs>
-    </n-card>
+        <p class="form-foot">密码只经边缘函数转发给 PikPak 官方接口，不写入任何存储。</p>
+      </div>
+    </section>
 
     <captcha-dialog
       v-model:show="captchaDialog"
@@ -299,15 +322,156 @@ async function submitSignup() {
 
 <style scoped lang="scss">
 .login-page {
+  display: flex;
   min-height: 100vh;
+  background: var(--app-bg);
+}
+
+.brand-panel {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  width: 46%;
+  max-width: 560px;
+  padding: 40px 44px;
+  background: #0f1a2e;
+  border-right: 1px solid rgba(255, 255, 255, 0.06);
+  color: #e8eefb;
+}
+
+.brand-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.brand-mark {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: #2f6fed;
+  color: #fff;
+}
+
+.brand-word {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.brand-word em {
+  font-style: normal;
+  font-weight: 500;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  color: #8fa3c7;
+  margin-left: 5px;
+}
+
+.brand-body {
+  align-self: center;
+  padding: 24px 0;
+}
+
+.brand-title {
+  margin: 0 0 18px;
+  font-size: 30px;
+  line-height: 1.32;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: #f3f7ff;
+}
+
+.brand-desc {
+  margin: 0 0 26px;
+  max-width: 360px;
+  font-size: 13.5px;
+  line-height: 1.9;
+  color: #9db0cf;
+}
+
+.brand-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.brand-list li {
+  position: relative;
+  padding-left: 16px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: #8fa3c7;
+}
+
+.brand-list li::before {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 7px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: #4c8dff;
+}
+
+.brand-foot {
+  font-size: 11.5px;
+  letter-spacing: 0.02em;
+  color: #6d7f9e;
+}
+
+.form-panel {
+  flex: 1;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 24px;
+  padding: 40px 24px;
 }
 
-.login-card {
-  width: 420px;
+.form-box {
+  width: 356px;
   max-width: 100%;
+}
+
+.form-head {
+  margin-bottom: 18px;
+}
+
+.form-title {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--app-text);
+}
+
+.form-sub {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: var(--app-text-3);
+}
+
+.form-foot {
+  margin: 20px 0 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--app-border-soft);
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--app-text-3);
+}
+
+html[data-theme='dark'] .brand-panel {
+  background: #0b1424;
+}
+
+@media (max-width: 900px) {
+  .brand-panel {
+    display: none;
+  }
 }
 </style>

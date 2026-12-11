@@ -11,14 +11,16 @@ import {
   dateZhCN,
   zhCN,
 } from 'naive-ui';
+import { themeOverrides } from '@/styles/theme';
 import { useUiStore } from '@/stores/ui';
 
 const ui = useUiStore();
 const theme = computed(() => (ui.isDark ? darkTheme : null));
+const overrides = computed(() => themeOverrides(ui.isDark));
 </script>
 
 <template>
-  <n-config-provider :theme="theme" :locale="zhCN" :date-locale="dateZhCN">
+  <n-config-provider :theme="theme" :theme-overrides="overrides" :locale="zhCN" :date-locale="dateZhCN">
     <n-global-style />
     <n-loading-bar-provider>
       <n-message-provider :max="4">

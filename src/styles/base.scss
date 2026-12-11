@@ -1,3 +1,35 @@
+:root {
+  --app-bg: #f5f6f8;
+  --app-surface: #ffffff;
+  --app-surface-muted: #fafbfc;
+  --app-border: #e9ecf2;
+  --app-border-soft: #f1f3f7;
+  --app-text: #1d2129;
+  --app-text-2: #4e5969;
+  --app-text-3: #86909c;
+  --app-brand: #2f6fed;
+  --app-brand-soft: #edf3ff;
+  --app-hover: #f5f8ff;
+  --app-shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.04);
+  --app-shadow-lg: 0 12px 32px rgba(16, 24, 40, 0.12);
+}
+
+html[data-theme='dark'] {
+  --app-bg: #0f1319;
+  --app-surface: #171c24;
+  --app-surface-muted: #1a2028;
+  --app-border: #2a323d;
+  --app-border-soft: #222833;
+  --app-text: #e6e8ec;
+  --app-text-2: #a9b2c0;
+  --app-text-3: #7f8a9a;
+  --app-brand: #4c8dff;
+  --app-brand-soft: rgba(76, 141, 255, 0.14);
+  --app-hover: #202733;
+  --app-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --app-shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.5);
+}
+
 html,
 body,
 #app {
@@ -6,11 +38,11 @@ body,
 }
 
 body {
-  font-family:
-    system-ui,
-    -apple-system,
-    'Segoe UI',
-    'Microsoft YaHei',
-    sans-serif;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-synthesis: none;
+}
+
+::selection {
+  background: var(--app-brand-soft);
 }
