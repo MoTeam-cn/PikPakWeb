@@ -16,15 +16,31 @@ function files(parentId) {
     { id: 'f-dl', kind: 'drive#folder', name: '离线下载', parent_id: '', size: '0', modified_time: iso(3600000) },
   ];
   const media = [
-    { id: 'm1', kind: 'drive#file', name: '示例影片.2024.1080p.mkv', parent_id: 'f-movies', size: String(4.2 * 1024 ** 3), modified_time: iso(7200000), file_extension: 'mkv', phase: 'PHASE_TYPE_COMPLETE', web_content_link: 'https://example.com/demo.mkv' },
-    { id: 'm2', kind: 'drive#file', name: '会议记录.mp3', parent_id: 'f-movies', size: String(12 * 1024 ** 2), modified_time: iso(1800000), file_extension: 'mp3', phase: 'PHASE_TYPE_COMPLETE' },
-    { id: 'm3', kind: 'drive#file', name: '设计稿.png', parent_id: 'f-docs', size: String(860 * 1024), modified_time: iso(600000), file_extension: 'png', phase: 'PHASE_TYPE_COMPLETE', thumbnail: { url: 'https://backstage-img-ssl.a.88cdn.com/demo.png' } },
-    { id: 'm4', kind: 'drive#file', name: '项目资料.zip', parent_id: 'f-docs', size: String(58 * 1024 ** 2), modified_time: iso(86400000), file_extension: 'zip', phase: 'PHASE_TYPE_COMPLETE' },
+    // 预览测试素材走本地 scripts/demo（devServer 静态映射到 /demo），不依赖真实账号
+    { id: 'm1', kind: 'drive#file', name: '示例影片.2024.1080p.mkv', parent_id: 'f-movies', size: String(4.2 * 1024 ** 3), modified_time: iso(7200000), file_extension: 'mkv', phase: 'PHASE_TYPE_COMPLETE', web_content_link: '/demo/sample.mp4' },
+    { id: 'm2', kind: 'drive#file', name: '会议记录.mp3', parent_id: 'f-movies', size: String(12 * 1024 ** 2), modified_time: iso(1800000), file_extension: 'mp3', phase: 'PHASE_TYPE_COMPLETE', web_content_link: '/demo/meeting.mp3' },
+    { id: 'm3', kind: 'drive#file', name: '设计稿.png', parent_id: 'f-docs', size: String(860 * 1024), modified_time: iso(600000), file_extension: 'png', phase: 'PHASE_TYPE_COMPLETE', web_content_link: '/demo/design.png', thumbnail: { url: '/demo/design.png' } },
+    { id: 'm4', kind: 'drive#file', name: '项目资料.zip', parent_id: 'f-docs', size: String(60297), modified_time: iso(86400000), file_extension: 'zip', phase: 'PHASE_TYPE_COMPLETE', web_content_link: '/demo/archive.zip' },
     { id: 'm5', kind: 'drive#file', name: '未完成任务.mp4', parent_id: 'f-dl', size: String(1.1 * 1024 ** 3), modified_time: iso(120000), file_extension: 'mp4', phase: 'PHASE_TYPE_RUNNING', progress: 0.42 },
+    { id: 'm6', kind: 'drive#file', name: '旅行日志.mp4', parent_id: 'f-movies', size: String(1128375), modified_time: iso(5400000), file_extension: 'mp4', phase: 'PHASE_TYPE_COMPLETE', web_content_link: '/demo/sample.mp4' },
+    { id: 'm7', kind: 'drive#file', name: '产品说明.pdf', parent_id: 'f-docs', size: String(6685), modified_time: iso(3600000), file_extension: 'pdf', phase: 'PHASE_TYPE_COMPLETE', web_content_link: '/demo/spec.pdf' },
+    { id: 'm8', kind: 'drive#file', name: '项目计划.docx', parent_id: 'f-docs', size: String(2304), modified_time: iso(3000000), file_extension: 'docx', phase: 'PHASE_TYPE_COMPLETE', web_content_link: '/demo/plan.docx' },
+    { id: 'm9', kind: 'drive#file', name: '预算表.xlsx', parent_id: 'f-docs', size: String(3150), modified_time: iso(2400000), file_extension: 'xlsx', phase: 'PHASE_TYPE_COMPLETE', web_content_link: '/demo/budget.xlsx' },
   ];
-  const standalone = { id: 'root1', kind: 'drive#file', name: '根目录说明.pdf', parent_id: '', size: String(2.4 * 1024 ** 2), modified_time: iso(300000), file_extension: 'pdf', phase: 'PHASE_TYPE_COMPLETE' };
-  const all = base.concat(media).concat([standalone]);
+  const standalone = [
+    { id: 'root1', kind: 'drive#file', name: '根目录说明.pdf', parent_id: '', size: String(6685), modified_time: iso(300000), file_extension: 'pdf', phase: 'PHASE_TYPE_COMPLETE', web_content_link: '/demo/spec.pdf' },
+    { id: 'root2', kind: 'drive#file', name: '更新日志.md', parent_id: '', size: String(1024), modified_time: iso(240000), file_extension: 'md', phase: 'PHASE_TYPE_COMPLETE', web_content_link: '/demo/note.md' },
+    { id: 'root3', kind: 'drive#file', name: '素材包.zip', parent_id: '', size: String(60297), modified_time: iso(420000), file_extension: 'zip', phase: 'PHASE_TYPE_COMPLETE', web_content_link: '/demo/archive.zip' },
+  ];
+  const all = base.concat(media).concat(standalone);
   return all.filter((f) => (f.parent_id || '') === (parentId || ''));
+}
+
+/** 详情接口按 id 回查，预览拿不到 web_content_link 时走这里 */
+function findFile(id) {
+  const all = [];
+  for (const folder of ['', 'f-movies', 'f-docs', 'f-dl']) all.push(...files(folder));
+  return all.find((f) => f.id === id) || null;
 }
 
 const json = (body, status = 200) =>
@@ -73,7 +89,10 @@ export function createMockFetch() {
     }
     if (path.includes('/drive/v1/files/') && method === 'PATCH') return json({ id: 'x', name: body.name });
     if (path.includes('/drive/v1/files/') && method === 'GET') {
-      return json({ id: 'x', name: '示例影片.2024.1080p.mkv', size: String(4.2 * 1024 ** 3), web_content_link: 'https://example.com/demo.mkv', phase: 'PHASE_TYPE_COMPLETE' });
+      const id = decodeURIComponent(path.split('/drive/v1/files/')[1] || '').replace(/\/.*$/, '');
+      const found = findFile(id);
+      if (found) return json(found);
+      return json({ id, name: '示例影片.2024.1080p.mkv', size: String(4.2 * 1024 ** 3), web_content_link: '/demo/sample.mp4', phase: 'PHASE_TYPE_COMPLETE' });
     }
     if (path.includes('trash:empty')) return json({});
     if (path.includes('/drive/v1/files:batch')) return json({ task_id: 'batch-' + Date.now() });

@@ -1,8 +1,7 @@
 import { ref, type Ref } from 'vue';
-import { api, streamUrl } from '@/api/client';
+import { api } from '@/api/client';
 import type { PikPakFile } from '@/api/types';
 import { useFilesStore } from '@/stores/files';
-import { useUiStore } from '@/stores/ui';
 import { useFeedback } from './useFeedback';
 import { isFolder } from '@/utils/format';
 import { pickLink } from '@/utils/links';
@@ -15,9 +14,10 @@ export function useFileInteraction(options: {
   previewFile: Ref<PikPakFile | null>;
   previewLoading: Ref<boolean>;
   showPreview: Ref<boolean>;
+  downloadFiles: Ref<PikPakFile[]>;
+  showDownload: Ref<boolean>;
 }) {
   const files = useFilesStore();
-  const ui = useUiStore();
   const { message } = useFeedback();
 
   const showContext = ref(false);
@@ -53,19 +53,19 @@ export function useFileInteraction(options: {
     }
   }
 
-  async function downloadFile(file: PikPakFile) {
-    try {
-      let target = file;
-      if (!pickLink(target)) target = await api.fileDetail(file.id);
-      const link = pickLink(target);
-      if (!link) {
-        message.warning('该文件没有可用直链');
-        return;
-      }
-      window.open(ui.proxyDownload ? streamUrl(link, target.name) : link, '_blank', 'noopener');
-    } catch (err) {
-      message.error(err instanceof Error ? err.message : '下载失败');
+  /** 下载不再直接弹新窗口：把目标文件交给下载对话框，由用户挑下载源 */
+  function requestDownload(targets: PikPakFile[]) {
+    const list = targets.filter((item) => !isFolder(item));
+    if (!list.length) {
+      message.warning('文件夹不能直接下载');
+      return;
     }
+    options.downloadFiles.value = list;
+    options.showDownload.value = true;
+  }
+
+  function downloadFile(file: PikPakFile) {
+    requestDownload([file]);
   }
 
   async function openSelected() {
@@ -81,7 +81,7 @@ export function useFileInteraction(options: {
       message.warning('请选择文件（文件夹无法直接下载）');
       return;
     }
-    targets.forEach((item, index) => window.setTimeout(() => void downloadFile(item), index * 400));
+    requestDownload(targets);
   }
 
   /** 打开右键菜单。参数顺序与 FileTable 的 emit 一致：(file, ctx) */
@@ -125,7 +125,7 @@ export function useFileInteraction(options: {
 
   return {
     showContext, contextX, contextY, contextFile,
-    enterFolder, onClickRow, openPreview, downloadFile,
+    enterFolder, onClickRow, openPreview, downloadFile, requestDownload,
     openSelected, downloadSelected, openContext, makeKeydownHandler,
   };
 }

@@ -3,16 +3,20 @@ import { computed, ref, watch } from 'vue';
 
 export type ThemeMode = 'light' | 'dark' | 'system';
 
+/** 下载源：站点代理（/api/stream）、域名直链、IP 直链 */
+export type DownloadSource = 'proxy' | 'domain' | 'ip';
+
 const PREFS_KEY = 'pikpak-edge.prefs.v1';
 
 interface Prefs {
   theme: ThemeMode;
   collapsed: boolean;
   proxyDownload: boolean;
+  downloadSource: DownloadSource;
 }
 
 function readPrefs(): Prefs {
-  const fallback: Prefs = { theme: 'dark', collapsed: false, proxyDownload: true };
+  const fallback: Prefs = { theme: 'dark', collapsed: false, proxyDownload: true, downloadSource: 'proxy' };
   try {
     const raw = localStorage.getItem(PREFS_KEY);
     if (!raw) return fallback;
@@ -27,6 +31,7 @@ export const useUiStore = defineStore('ui', () => {
   const theme = ref<ThemeMode>(prefs.theme);
   const collapsed = ref(prefs.collapsed);
   const proxyDownload = ref(prefs.proxyDownload);
+  const downloadSource = ref<DownloadSource>(prefs.downloadSource);
   const systemDark = ref(false);
 
   if (typeof window !== 'undefined' && window.matchMedia) {
@@ -40,12 +45,13 @@ export const useUiStore = defineStore('ui', () => {
   const isDark = computed(() => (theme.value === 'system' ? systemDark.value : theme.value === 'dark'));
 
   watch(
-    [theme, collapsed, proxyDownload],
+    [theme, collapsed, proxyDownload, downloadSource],
     () => {
       const payload: Prefs = {
         theme: theme.value,
         collapsed: collapsed.value,
         proxyDownload: proxyDownload.value,
+        downloadSource: downloadSource.value,
       };
       try {
         localStorage.setItem(PREFS_KEY, JSON.stringify(payload));
@@ -68,5 +74,9 @@ export const useUiStore = defineStore('ui', () => {
     theme.value = isDark.value ? 'light' : 'dark';
   }
 
-  return { theme, collapsed, proxyDownload, isDark, systemDark, toggleTheme };
+  function setDownloadSource(source: DownloadSource) {
+    downloadSource.value = source;
+  }
+
+  return { theme, collapsed, proxyDownload, downloadSource, isDark, systemDark, toggleTheme, setDownloadSource };
 });

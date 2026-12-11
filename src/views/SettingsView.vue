@@ -111,7 +111,7 @@ onMounted(async () => {
       <section class="section">
         <header class="section-head">
           <h3>播放与下载</h3>
-          <span class="section-desc">决定媒体直链是否经过边缘节点</span>
+          <span class="section-desc">决定播放、预览与下载走哪条链路</span>
         </header>
         <div class="setting-row">
           <span class="row-label">代理直链</span>
@@ -119,7 +119,7 @@ onMounted(async () => {
             <n-switch v-model:value="ui.proxyDownload" size="small" />
           </div>
         </div>
-        <p class="row-desc">开启后播放 / 下载经 /api/stream 转发，可绕开 CORS 与来源校验；关闭则直接使用上游直链。</p>
+        <p class="row-desc">开启后视频、音频、图片、PDF、文档预览与下载都经 /api/stream 转发，可绕开 CORS 与上游来源校验；关闭则直接使用上游直链。下载弹窗里仍可临时切到域名直链或 IP 直链。</p>
       </section>
 
       <section class="section">

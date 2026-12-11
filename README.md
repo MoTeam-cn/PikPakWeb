@@ -7,6 +7,7 @@
 - 适配层：`functions/`（Cloudflare Pages Functions）、`cloud-functions/`（EdgeOne Makers Cloud Functions）各一行转发
 - 登录前置：应用内嵌人机校验弹窗（校验页 iframe + 自动回传 token）
 - 状态：**第一轮移植完成** —— 登录/注册、文件浏览、批量操作、回收站、离线下载、秒传、容量、会员、邀请全部打通
+- 预览与下载：视频 / 音频 / 图片 / PDF / DOCX / XLSX / 文本 / ZIP 各有真实渲染器；下载弹窗先确认「获取成功」，再让用户选本站代理 / 域名直链 / IP 直链
 
 ## 架构
 
@@ -33,6 +34,10 @@ PikPak 官方接口
    所以适配层各只有一个函数。
 4. **设备绑定**：登录时生成 16 位 `device_id` 并随会话保存，登录 / 刷新 / 所有上游调用统一带 `x-device-id`——
    PikPak 把令牌绑在设备上，设备对不上刷新就会回 `invalid_grant: AccessProhibited`（详见 docs/PORTING.md 第四节）。
+5. **预览不手搓渲染器**：PDF 用 `pdfjs-dist`、DOCX 用 `docx-preview`、表格用 SheetJS、ZIP 用 JSZip 读目录、HLS 用 `hls.js`，
+   全部动态 `import()`，首屏包不背这些体积；Office / 压缩包超过 48 / 64 MB 不做解析，直接引导下载。
+6. **下载源可选**：代理（`/api/stream`，保留 Range 与文件名）、域名直链（`web_content_link` 原样）、IP 直链（DoH 解析 IPv4 后替换 host），
+   选择记进本地 prefs，下次沿用；代理关闭或解析不到 IP 时对应项禁用并写明原因。
 
 ## 目录
 
@@ -57,7 +62,8 @@ pikpak-edge/
 │   ├── composables/                    useFeedback / useFileActions / useFileInteraction
 │   ├── components/
 │   │   ├── common/                     PageHeader / EmptyState / StatCard
-│   │   ├── dialogs/                    7 个对话框（含人机校验弹窗）
+│   │   ├── dialogs/                    对话框（下载源、人机校验等）
+│   │   ├── preview/                    预览外壳 + 按格式的具体渲染器
 │   │   └── files/                      FileTable / FilesToolbar
 │   ├── stores/                         session / files / ui
 │   ├── styles/                         SCSS：变量 / 混入 / 基础 / 组件 / 各视图

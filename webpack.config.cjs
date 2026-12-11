@@ -60,7 +60,14 @@ module.exports = {
     splitChunks: {
       chunks: 'all',
       cacheGroups: {
-        vendor: { test: /[\\/]node_modules[\\/]/, name: 'vendor', priority: -10 },
+        // pdfjs / hls / docx-preview / xlsx / jszip 只在点开预览时才动态加载，别被 vendor 合进首屏包
+        vendor: {
+          test: (module) =>
+            /[\\/]node_modules[\\/]/.test(module.resource || '') &&
+            !/[\\/]node_modules[\\/](pdfjs-dist|hls\.js|docx-preview|xlsx|jszip)[\\/]/.test(module.resource || ''),
+          name: 'vendor',
+          priority: -10,
+        },
         naiveui: { test: /[\\/]node_modules[\\/]naive-ui[\\/]/, name: 'naive-ui', priority: 0 },
       },
     },
@@ -69,6 +76,11 @@ module.exports = {
     port: 5180,
     hot: true,
     historyApiFallback: true,
+    // 预览组件的本地测试素材（视频 / PDF / 图片 / 音频 / 文本），只服务 dev，不进构建产物
+    static: [
+      { directory: path.resolve(__dirname, 'public') },
+      { directory: path.resolve(__dirname, 'scripts/demo'), publicPath: '/demo' },
+    ],
     setupMiddlewares(middlewares, devServer) {
       devServer.app?.all?.(/\/api\/.*/, async (req, res) => {
         try {

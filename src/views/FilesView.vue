@@ -26,7 +26,8 @@ import RenameDialog from '@/components/dialogs/RenameDialog.vue';
 import OfflineAddDialog from '@/components/dialogs/OfflineAddDialog.vue';
 import ImportHashDialog from '@/components/dialogs/ImportHashDialog.vue';
 import FolderPickerDialog from '@/components/dialogs/FolderPickerDialog.vue';
-import PreviewDialog from '@/components/dialogs/PreviewDialog.vue';
+import PreviewDialog from '@/components/preview/PreviewDialog.vue';
+import DownloadDialog from '@/components/dialogs/DownloadDialog.vue';
 
 const files = useFilesStore();
 const session = useSessionStore();
@@ -45,14 +46,18 @@ const showPicker = ref(false);
 const showPreview = ref(false);
 const previewFile = ref<PikPakFile | null>(null);
 const previewLoading = ref(false);
+const showDownload = ref(false);
+const downloadFiles = ref<PikPakFile[]>([]);
 const renameTarget = ref<PikPakFile | null>(null);
 const pickerMode = ref<'copy' | 'move'>('move');
 
-const { enterFolder, openPreview, downloadFile, openSelected, downloadSelected, makeKeydownHandler } =
+const { enterFolder, openPreview, downloadFile, requestDownload, openSelected, downloadSelected, makeKeydownHandler } =
   useFileInteraction({
     previewFile,
     previewLoading,
     showPreview,
+    downloadFiles,
+    showDownload,
   });
 
 const hasSelection = computed(() => files.selected.length > 0);
@@ -111,7 +116,8 @@ const keydownHandler = makeKeydownHandler({
     showRename.value = true;
   },
   trash: () => confirmTrash(files.selectedItems),
-  dialogsOpen: () => showPreview.value || showCreate.value || showRename.value || showPicker.value,
+  dialogsOpen: () =>
+    showPreview.value || showDownload.value || showCreate.value || showRename.value || showPicker.value,
 });
 
 onMounted(() => {
@@ -247,7 +253,7 @@ function isCurrentCrumb(index: number) {
         @update:selected="(ids: string[]) => (files.selected = ids)"
         @open="onOpen"
         @preview="openPreview"
-        @download="downloadFile"
+        @download="(file: PikPakFile) => requestDownload([file])"
         @rename="openRename"
         @action="onTableAction"
       />
@@ -301,7 +307,14 @@ function isCurrentCrumb(index: number) {
     :loading="busy"
     @pick="(targetId: string, targetName: string) => { void onPick(pickerMode, targetId, targetName); showPicker = false; }"
   />
-  <preview-dialog v-model:show="showPreview" :file="previewFile" :proxy="ui.proxyDownload" :loading="previewLoading" />
+  <preview-dialog
+    v-model:show="showPreview"
+    :file="previewFile"
+    :proxy="ui.proxyDownload"
+    :loading="previewLoading"
+    @download="requestDownload(previewFile ? [previewFile] : [])"
+  />
+  <download-dialog v-model:show="showDownload" :files="downloadFiles" />
 </template>
 
 <style scoped lang="scss">

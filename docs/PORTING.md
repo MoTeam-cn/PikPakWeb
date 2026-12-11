@@ -336,6 +336,32 @@ POST /api/rpc {"action":"auth.login","params":{"username":"<假邮箱>","passwor
 - **其余页面**：回收站/离线也改成「页头一行 + 卡内只有表」，动作全部右对齐，刷新按钮统一成 quaternary 圆形；离线 composer 输入框固定 2 行、`resize: none`；账号页资料卡 + 右栏兑换/会话两小卡（邀请改为进入页面静默读取）；设置去掉 880 宽的大卡，改成整页通栏发丝线分区、值右对齐（`.section > *` 限宽 1120 保证可读）；登录卡 392→424，品牌标裸图标 + 17px 名称。
 - **数字口径**：`当前目录` 的文件夹/文件构成用 `files.items` 统计（目录本身构成），不用搜索过滤后的条数，否则「共 4 项 / 0 个文件夹」自相矛盾。
 
+## 八点七、预览与下载源：把「手搓」换成真正的渲染器（2026-12-11）
+
+第四遍之后预览只有一个 iframe 思路，视频 / 图片 / PDF 要么打不开，要么靠浏览器默认行为。这一版把预览拆成「外壳 + 按格式选组件」，全部按需加载：
+
+| 格式 | 实现 | 依赖 |
+|---|---|---|
+| 视频 | `<video>` + 自写控制条（进度、音量、倍速、PiP、全屏），HLS 走 `hls.js` | `hls.js`（仅 `.m3u8` 时加载） |
+| 图片 | 滚轮定点缩放、拖拽平移、双击还原、旋转、适应窗口 | 无（CSS transform） |
+| PDF | 分页 / 页码跳转 / 缩放 / 适应宽度 / 旋转，DPR canvas 渲染 | `pdfjs-dist` |
+| 文本 / 代码 | 行号、自动换行开关、超 512 KB 只预览前段并提示 | 无 |
+| DOCX | 按页排版、页数统计、只读 | `docx-preview` |
+| XLSX / XLS / CSV | SheetJS 转网格，多工作表切换，数字右对齐等宽，超 300 行 / 30 列截断提示 | `xlsx` |
+| ZIP | JSZip 只读中央目录列目录树与大小，不解压内容 | `jszip` |
+| 音频 | 窄弹窗 + 播放卡（封面、进度、音量、倍速） | 无 |
+| 其余 Office / 压缩格式 | 说明 + 下载引导（不做假预览） | — |
+
+要点：
+
+- **代理语义不能混**：预览用 `streamUrl(link)`（不带 `name`）拿 `inline` 响应，下载用 `streamUrl(link, name)` 拿 `attachment`；带 `name` 会导致 `<video>` / PDF 直接变成下载。
+- **体积上限**：Office 48 MB、ZIP 64 MB 不做解析，直接给下载引导，避免把浏览器内存打满；超限文案说明原因，不是禁用按钮。
+- **按需 chunk**：`pdfjs-dist / hls.js / docx-preview / xlsx / jszip` 全部动态 `import()`，`webpack.config.cjs` 的 `splitChunks.vendor` 把它们排除在 vendor 之外，首屏包不受影响。
+- **弹窗尺寸跟内容走**：视频 / 图片 / PDF / 文本 / DOCX / XLSX / ZIP 用 1120px 宽舞台；音频、纯说明页收窄到 600px，避免内容浮在一大片空黑里。
+- **下载弹窗**：点击下载先弹出「获取成功 · 选择下载源」，三个来源对齐原版 PikPakWeb —— 本站代理（`/api/stream`，保留 Range 与文件名）、域名直链（`web_content_link` 原样）、IP 直链（DoH 解析出 IPv4 后替换 host，证书不匹配但适合下载器）。选择写进 prefs（`pikpak-edge.prefs.v1` 的 `downloadSource`），下次沿用；代理关闭时该项禁用并给出去设置页的说明；解析不到 IPv4 时 IP 项同样禁用并说明原因。链接展示与复制统一用绝对 URL。
+- **演示素材**：`scripts/demo/generate-office.mjs` 生成 `plan.docx / budget.xlsx / archive.zip`，配合 `scripts/mock-fetch.mjs` 的假文件走完整链路；mock 的 `/demo/*` 直链不走代理，验收预览时把 `proxyDownload` 关掉。
+- 登录 / captcha / 刷新链路未改动。
+
 ## 九、本期未移植（留给二期）
 
 - 文件上传（分片 `UPLOAD_TYPE_RESUMABLE` 全流程）

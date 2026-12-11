@@ -51,7 +51,7 @@ x-device-id: <device_id>              // 登录返回后必须一直带，PikPak
 | 端点 | 说明 |
 |---|---|
 | `GET /api/health` | 返回 `{ service, version, runtime, proxy_download, time }` |
-| `GET /api/stream?url=&name=` | 直链代理，支持 `Range`（视频拖动进度条），只放行 PikPak 域名 |
+| `GET /api/stream?url=&name=` | 直链代理，支持 `Range`（视频拖动进度条），只放行 PikPak 域名。带 `name` 时响应 `content-disposition: attachment`（下载）；不带 `name` 时按 `inline` 返回，供视频 / 图片 / PDF 预览 |
 | `OPTIONS /api/*` | CORS 预检，返回 204 |
 
 ## 动作清单
