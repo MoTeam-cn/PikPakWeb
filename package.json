@@ -5,6 +5,23 @@
   "type": "module",
   "description": "PikPak 第三方 API 边缘站点平台（移植 PikPakWeb），可部署到 Cloudflare Pages 或 EdgeOne Makers",
   "license": "MIT",
+  "author": "MoTeam-cn",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MoTeam-cn/PikPakWeb.git"
+  },
+  "homepage": "https://github.com/MoTeam-cn/PikPakWeb#readme",
+  "bugs": {
+    "url": "https://github.com/MoTeam-cn/PikPakWeb/issues"
+  },
+  "keywords": [
+    "pikpak",
+    "cloud-drive",
+    "cloudflare-pages",
+    "edgeone",
+    "vue3",
+    "naive-ui"
+  ],
   "scripts": {
     "dev": "cross-env NODE_ENV=development webpack serve",
     "build": "cross-env NODE_ENV=production webpack",

@@ -2,13 +2,15 @@
 
 把 [PikPakWeb](https://github.com/UallenQbit/PikPakWeb)（PHP 版第三方 PikPak 客户端）的**接口请求逻辑**移植到边缘运行时的站点平台：一份平台无关的边缘函数 + 一套自写的 Vue 3 / Naive UI 前端，可原样部署到 **Cloudflare Pages** 或 **EdgeOne Makers**。
 
+仓库：[MoTeam-cn/PikPakWeb](https://github.com/MoTeam-cn/PikPakWeb)
+
 - 前端：Vue 3 + TypeScript + Webpack + SCSS + Naive UI + Pinia + Vue Router（UI 全部自写，未用任何现成模板）
 - 后端：`edge-core/` 纯 Web 标准实现（fetch / Request / Response），零 Node 依赖
 - 适配层：`functions/`（Cloudflare Pages Functions）、`cloud-functions/`（EdgeOne Makers Cloud Functions）各一行转发
 - 登录前置：应用内嵌人机校验弹窗（校验页 iframe + 自动回传 token）
 - 状态：**第一轮移植完成** —— 登录/注册、文件浏览、批量操作、回收站、离线下载、秒传、容量、会员、邀请全部打通
 - 预览与下载：视频 / 音频 / 图片 / PDF / DOCX / XLSX / 文本 / ZIP 各有真实渲染器；下载弹窗先确认「获取成功」，再让用户选本站代理 / 域名直链 / IP 直链
-- 交互：桌面单击选中、双击打开文件夹 / 预览文件；触屏单击直接打开；行内「更多」和右键菜单都带「导出秒传链接」
+- 交互：桌面单击选中、双击打开文件夹 / 预览文件；触屏单击直接打开；行内「更多」和右键菜单都带「删除」「导出秒传链接」
 - 秒传链接：列表里选文件导出成一条 `pikpak-edge://import?hash=…&size=…&name=…`，对方在「秒传导入」里整段粘贴即可，不用再分开填三个框
 - 图标与移动端：官方 PikPak 图标生成 favicon / apple-touch / maskable 与 `site.webmanifest`；≤720px 收起页头副信息、表格切紧凑列、页面头换行，手机上一屏能完成浏览 / 预览 / 导入导出
 
@@ -90,7 +92,7 @@ npm run dev:mock       # 同上端口，登录任意邮箱密码即可，webpack
 
 ```bash
 npm run typecheck      # vue-tsc，0 错误
-npm test               # 离线 7 + 核心真上游 24 + 适配层 10 + 秒传链接 13 = 54 项断言
+npm test               # 离线 7 + 核心真上游 25 + 适配层 10 + 秒传链接 13 = 55 项断言
 npm run build          # 产物在 dist/
 ```
 
