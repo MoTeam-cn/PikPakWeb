@@ -23,8 +23,8 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     env:
-      CF_PAGES_PROJECT: ${{ vars.CLOUDFLARE_PAGES_PROJECT || 'pikpakweb' }}
-      EDGEONE_PROJECT: ${{ vars.EDGEONE_PROJECT || 'pikpakweb' }}
+      CF_PAGES_PROJECT: ${{ vars.CLOUDFLARE_PAGES_PROJECT || secrets.CLOUDFLARE_PAGES_PROJECT || 'pikpakweb' }}
+      EDGEONE_PROJECT: ${{ vars.EDGEONE_PROJECT || secrets.EDGEONE_PROJECT || 'pikpakweb' }}
       CF_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID || secrets.CLOUDFLARE_ACCOUNT_ID }}
       PIKPAK_BUILD_HASH: ${{ github.sha }}
     steps:
