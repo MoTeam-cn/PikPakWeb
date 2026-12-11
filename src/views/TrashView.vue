@@ -1,13 +1,17 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { NButton, NCard, NIcon, NText, useDialog, useMessage } from 'naive-ui';
-import { RefreshOutline, RefreshCircleOutline, TrashOutline } from '@vicons/ionicons5';
+import { RefreshOutline } from '@vicons/ionicons5';
 import { api } from '@/api/client';
 import type { PikPakFile } from '@/api/types';
 import FileTable from '@/components/files/FileTable.vue';
+import { useTableHeight } from '@/composables/useTableHeight';
 
 const message = useMessage();
 const dialog = useDialog();
+
+/** 顶栏 + 页头 + 卡底占掉的高度 */
+const tableMaxH = useTableHeight(250);
 
 const items = ref<PikPakFile[]>([]);
 const loading = ref(false);
@@ -109,18 +113,14 @@ onMounted(() => void load());
       <span class="grow" />
 
       <div class="row header-actions">
-        <n-button size="small" secondary :disabled="!hasSelection" @click="restore(selected)">
-          <template #icon><n-icon :size="15"><refresh-circle-outline /></n-icon></template>
-          恢复所选
-        </n-button>
+        <n-button size="small" :disabled="!hasSelection" @click="restore(selected)">恢复所选</n-button>
         <n-button
           size="small"
-          secondary
+          quaternary
           type="error"
           :disabled="!hasSelection"
           @click="confirmDelete(selected, '彻底删除', '将彻底删除选中的 ' + selected.length + ' 个项目，删除后无法恢复。')"
         >
-          <template #icon><n-icon :size="15"><trash-outline /></n-icon></template>
           彻底删除
         </n-button>
         <span class="head-divider" />
@@ -131,12 +131,7 @@ onMounted(() => void load());
       </div>
     </div>
 
-    <n-card
-      size="small"
-      class="list-card"
-      :class="{ 'list-card--empty': !items.length }"
-      content-style="padding: 0"
-    >
+    <n-card size="small" class="list-card" content-style="padding: 0">
       <n-text v-if="error" depth="3" class="error-text">{{ error }}</n-text>
 
       <file-table
@@ -144,6 +139,7 @@ onMounted(() => void load());
         :files="items"
         :selected="selected"
         :loading="loading"
+        :max-height="tableMaxH"
         empty-text="回收站是空的"
         @update:selected="(ids: string[]) => (selected = ids)"
         @action="onAction"
@@ -162,10 +158,6 @@ onMounted(() => void load());
 </template>
 
 <style scoped lang="scss">
-.page-head {
-  flex-wrap: wrap;
-}
-
 .page-title {
   font-size: 14px;
   font-weight: 600;
@@ -184,35 +176,6 @@ onMounted(() => void load());
   background: var(--app-border);
 }
 
-.list-card {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  min-height: 0;
-  overflow: hidden;
-}
-
-.list-card--empty {
-  flex: 0 0 auto;
-}
-
-.list-card :deep(.n-card-content) {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  min-height: 0;
-}
-
-.list-card :deep(.file-table) {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  min-height: 0;
-}
-
-.table-foot {
-  margin-top: auto;
-}
 
 .header-actions {
   flex-wrap: nowrap;

@@ -31,6 +31,8 @@ const props = withDefaults(
     loading?: boolean;
     mode?: Mode;
     emptyText?: string;
+    /** 表格内高（由页面按视口算出来），超出即内部纵向滚动 */
+    maxHeight?: number;
   }>(),
   { loading: false, mode: 'files' },
 );
@@ -247,6 +249,7 @@ function rowProps(file: PikPakFile) {
       :columns="columns"
       :data="props.files"
       :loading="props.loading"
+  :max-height="props.maxHeight"
       :row-key="(file: PikPakFile) => file.id"
       :checked-row-keys="props.selected"
       :row-props="rowProps"

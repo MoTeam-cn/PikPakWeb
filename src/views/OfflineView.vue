@@ -19,9 +19,13 @@ import { CloudDownloadOutline, RefreshOutline } from '@vicons/ionicons5';
 import { api } from '@/api/client';
 import type { OfflineTask } from '@/api/types';
 import { formatBytes, formatDate } from '@/utils/format';
+import { useTableHeight } from '@/composables/useTableHeight';
 
 const message = useMessage();
 const dialog = useDialog();
+
+/** 顶栏 + 页头 + composer + 卡底占掉的高度 */
+const tableMaxH = useTableHeight(420);
 
 const tasks = ref<OfflineTask[]>([]);
 const loading = ref(false);
@@ -246,12 +250,7 @@ onBeforeUnmount(() => {
       </div>
     </n-card>
 
-    <n-card
-      size="small"
-      class="list-card"
-      :class="{ 'list-card--empty': !tasks.length }"
-      content-style="padding: 0"
-    >
+    <n-card size="small" class="list-card" content-style="padding: 0">
       <n-text v-if="error" depth="3" class="error-text">{{ error }}</n-text>
 
       <n-data-table
@@ -263,6 +262,7 @@ onBeforeUnmount(() => {
         :checked-row-keys="selected"
         :pagination="false"
         :scroll-x="820"
+        :max-height="tableMaxH"
         @update:checked-row-keys="(keys: Array<string | number>) => (selected = keys.map(String))"
       >
         <template #empty>
@@ -316,37 +316,6 @@ onBeforeUnmount(() => {
   font-size: 11.5px;
 }
 
-.list-card {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  min-height: 0;
-  overflow: hidden;
-}
-
-.list-card--empty {
-  flex: 0 0 auto;
-}
-
-.list-card :deep(.n-card-content) {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  min-height: 0;
-}
-
-.list-card :deep(.n-data-table) {
-  flex: 1 1 auto;
-  min-height: 0;
-}
-
-.composer {
-  flex: 0 0 auto;
-}
-
-.table-foot {
-  margin-top: auto;
-}
 
 .header-actions {
   flex-wrap: nowrap;

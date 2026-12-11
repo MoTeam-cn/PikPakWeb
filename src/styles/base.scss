@@ -115,11 +115,14 @@ body {
   font-weight: 400;
 }
 
-/* 页头：一行小标题 + 右侧操作，比卡片头更轻 */
+/* 页头：一行小标题 + 右侧操作，比卡片头更轻。
+   强 no-wrap：长面包屑必须自己截断，不能把右侧按钮挤到第二行 */
 .page-head {
   display: flex;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 10px;
+  min-width: 0;
   min-height: 30px;
 }
 
@@ -130,8 +133,10 @@ body {
 }
 
 .page-sub {
+  flex: none;
   color: var(--app-text-3);
   font-size: 12px;
+  white-space: nowrap;
 }
 
 /* ---------- 顶部指标条：三张小卡，数字是唯一的大字号元素 ---------- */

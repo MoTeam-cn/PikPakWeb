@@ -11,12 +11,13 @@ import {
   NInput,
   NSelect,
 } from 'naive-ui';
-import { AddOutline, CloudDownloadOutline, LinkOutline, RefreshOutline, SearchOutline } from '@vicons/ionicons5';
+import { RefreshOutline, SearchOutline } from '@vicons/ionicons5';
 import { useFilesStore, SORT_OPTIONS } from '@/stores/files';
 import { useSessionStore } from '@/stores/session';
 import { useUiStore } from '@/stores/ui';
 import { useFileActions } from '@/composables/useFileActions';
 import { useFileInteraction } from '@/composables/useFileInteraction';
+import { useTableHeight } from '@/composables/useTableHeight';
 import { formatBytes, formatDate, isFolder } from '@/utils/format';
 import type { PikPakFile } from '@/api/types';
 import FileTable from '@/components/files/FileTable.vue';
@@ -30,6 +31,9 @@ import PreviewDialog from '@/components/dialogs/PreviewDialog.vue';
 const files = useFilesStore();
 const session = useSessionStore();
 const ui = useUiStore();
+
+/** 顶栏 + 页头 + 指标条 + 卡底占掉的高度，剩下的给表格自己滚 */
+const tableMaxH = useTableHeight(376);
 
 const { busy, submitCreate, submitRename, submitOffline, submitHash, onPick, confirmTrash } = useFileActions();
 
@@ -176,23 +180,14 @@ function isCurrentCrumb(index: number) {
         <template #prefix><n-icon :size="14"><search-outline /></n-icon></template>
       </n-input>
       <n-select v-model:value="files.sort" :options="SORT_OPTIONS" size="small" class="sort-select" />
-      <n-button quaternary circle size="small" :disabled="files.loading" aria-label="刷新" @click="files.refresh()">
-        <template #icon><n-icon :class="{ spin: files.loading }"><refresh-outline /></n-icon></template>
-      </n-button>
 
       <span class="head-divider" />
 
-      <n-button size="small" quaternary @click="showHash = true">
-        <template #icon><n-icon :size="15"><link-outline /></n-icon></template>
-        秒传导入
-      </n-button>
-      <n-button size="small" secondary @click="showOffline = true">
-        <template #icon><n-icon :size="15"><cloud-download-outline /></n-icon></template>
-        离线下载
-      </n-button>
-      <n-button type="primary" size="small" @click="showCreate = true">
-        <template #icon><n-icon :size="15"><add-outline /></n-icon></template>
-        新建文件夹
+      <n-button type="primary" size="small" @click="showCreate = true">新建文件夹</n-button>
+      <n-button size="small" @click="showHash = true">秒传导入</n-button>
+      <n-button size="small" @click="showOffline = true">离线下载</n-button>
+      <n-button quaternary circle size="small" :disabled="files.loading" aria-label="刷新" @click="files.refresh()">
+        <template #icon><n-icon :class="{ spin: files.loading }"><refresh-outline /></n-icon></template>
       </n-button>
     </div>
 
@@ -242,16 +237,12 @@ function isCurrentCrumb(index: number) {
       </div>
     </div>
 
-    <n-card
-      size="small"
-      class="list-card"
-      :class="{ 'list-card--empty': !files.filtered.length }"
-      content-style="padding: 0"
-    >
+    <n-card size="small" class="list-card" content-style="padding: 0">
       <file-table
         :files="files.filtered"
         :selected="files.selected"
         :loading="files.loading"
+        :max-height="tableMaxH"
         :empty-text="emptyText"
         @update:selected="(ids: string[]) => (files.selected = ids)"
         @open="onOpen"
@@ -339,33 +330,30 @@ function isCurrentCrumb(index: number) {
 }
 
 /* 列表卡撑满剩余高度：内容少时也是「一个完整的表格面板」，不会在下面留一屏空白 */
-.list-card {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  min-height: 0;
-}
-
-.list-card--empty {
-  flex: 0 0 auto;
-}
-
-.list-card :deep(.n-card-content) {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  min-height: 0;
-}
-
-.list-card :deep(.file-table) {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  min-height: 0;
-}
-
 .crumbs {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
   font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.crumbs :deep(.n-breadcrumb-item) {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+/* 目录名可能很长：每段自己截断，末尾省略，不换行、不挤压右侧动作 */
+.crumb-current,
+.crumb-link {
+  display: inline-block;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+  white-space: nowrap;
 }
 
 .crumb-current {
@@ -384,7 +372,6 @@ function isCurrentCrumb(index: number) {
 }
 
 .table-foot {
-  margin-top: auto;
   border-top: 1px solid var(--app-border-soft);
 }
 
