@@ -37,6 +37,9 @@ npm run proxy:check socks5h://127.0.0.1:10808
 | 直连 | 171.221.38.122（成都电信） | **CN** |
 | 经 10808 SOCKS5 | 216.36.89.7（Los Angeles） | **US** |
 
+> ⚠️ 诊断 / 登录失败都会消耗上游频率配额，连点会收到 `409 aborted`（已映射为 `E_RATE_LIMITED`「请求过于频繁」），
+> 等 1 分钟再试。
+>
 > ⚠️ 不要用 `undici` 的 `ProxyAgent`：它只支持 HTTP CONNECT，对 SOCKS5 端口会直接抛 `fetch failed`。
 > 本项目改用 `socks-proxy-agent` / `https-proxy-agent` + `node:http(s)` 自实现 fetch
 > （`edge-node/proxy-fetch.js`），支持 `socks5://` `socks5h://` `socks4://` `http://` `https://`，

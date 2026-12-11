@@ -17,7 +17,8 @@
     "deploy:edgeone": "npm run sync:core && npm run build && edgeone makers deploy",
     "deploy:cf": "npm run sync:core && npm run build && wrangler pages deploy dist",
     "proxy:check": "node scripts/proxy-check.mjs",
-    "proxy:login": "node scripts/login-compare.mjs"
+    "proxy:login": "node scripts/login-compare.mjs",
+    "proxy:e2e": "node scripts/e2e-proxy.mjs"
   },
   "dependencies": {
     "@vicons/ionicons5": "^0.13.0",
