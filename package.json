@@ -20,7 +20,8 @@
     "proxy:login": "node scripts/login-compare.mjs",
     "proxy:e2e": "node scripts/e2e-proxy.mjs",
     "typecheck:strict": "vue-tsc --noEmit -p tsconfig.json",
-    "test:offline": "node scripts/test-offline.mjs"
+    "test:offline": "node scripts/test-offline.mjs",
+    "dev:mock": "cross-env NODE_ENV=development PIKPAK_MOCK=1 webpack serve"
   },
   "dependencies": {
     "@vicons/ionicons5": "^0.13.0",

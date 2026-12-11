@@ -86,6 +86,11 @@ module.exports = {
           const proto = req.headers['x-forwarded-proto'] || 'http';
           const request = new Request(new URL(req.originalUrl || req.url, proto + '://' + host), init);
           const env = { ...process.env };
+          // 本地 UI 调试：PIKPAK_MOCK=1 用假上游，无账号也能完整预览/调试前端
+          if (process.env.PIKPAK_MOCK === '1') {
+            const { createMockFetch } = await import('./scripts/mock-fetch.mjs');
+            env.PIKPAK_FETCH = createMockFetch();
+          }
           if (process.env.PIKPAK_PROXY) {
             const { createProxyFetch } = await import('./edge-node/proxy-fetch.js');
             const proxyFetch = await createProxyFetch(process.env.PIKPAK_PROXY);

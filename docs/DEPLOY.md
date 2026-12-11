@@ -49,6 +49,8 @@ npm run proxy:check socks5h://127.0.0.1:10808
 
 | 变量 | 作用 |
 |---|---|
+| `PIKPAK_MOCK` | `1` 时上游换成假数据（`scripts/mock-fetch.mjs`），用于无账号预览 UI；仅本地 dev 生效 |
+
 | `PIKPAK_AUTH_MODE` | `legacy`（默认，与 PikPakWeb 请求体逐字段一致）/ `strict`（alist 形态，带 client_secret 与 device 绑定） |
 
 生产环境部署到境外边缘节点（Cloudflare Pages / EdgeOne Makers）时，出网本身就在境外，无需代理。

@@ -70,7 +70,10 @@ pikpak-edge/
 
 ```bash
 npm install
-npm run dev            # http://localhost:5180，webpack-dev-server
+npm run dev            # http://localhost:5180（连真实 PikPak）
+
+# 没有账号 / 上游限流时，用 mock 上游预览完整界面（假数据，请求链路仍是真实的）
+npm run dev:mock       # 同上端口，登录任意邮箱密码即可，webpack-dev-server
 
 本地 dev server 不另起后端进程：`webpack.config.cjs` 的 `setupMiddlewares` 把 `/api/*` 直接交给 `edge-core/pikpak-core.js`，与线上边缘函数跑的是同一份代码。
 

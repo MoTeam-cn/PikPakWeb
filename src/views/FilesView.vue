@@ -17,6 +17,8 @@ import { useUiStore } from '@/stores/ui';
 import { useFileActions } from '@/composables/useFileActions';
 import { isFolder } from '@/utils/format';
 import { useFileInteraction } from '@/composables/useFileInteraction';
+import FileTable from '@/components/files/FileTable.vue';
+import FilesToolbar from '@/components/files/FilesToolbar.vue';
 import CreateFolderDialog from '@/components/dialogs/CreateFolderDialog.vue';
 import RenameDialog from '@/components/dialogs/RenameDialog.vue';
 import OfflineAddDialog from '@/components/dialogs/OfflineAddDialog.vue';

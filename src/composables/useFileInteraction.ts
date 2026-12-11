@@ -84,12 +84,13 @@ export function useFileInteraction(options: {
     targets.forEach((item, index) => window.setTimeout(() => void downloadFile(item), index * 400));
   }
 
-  function openContext(event: MouseEvent, file: PikPakFile) {
-    event.preventDefault();
+  /** 打开右键菜单。参数顺序与 FileTable 的 emit 一致：(file, ctx) */
+  function openContext(file: PikPakFile, ctx: MouseEvent) {
+    ctx.preventDefault();
     if (!files.selected.includes(file.id)) files.selected = [file.id];
     contextFile.value = file;
-    contextX.value = event.clientX;
-    contextY.value = event.clientY;
+    contextX.value = ctx.clientX;
+    contextY.value = ctx.clientY;
     showContext.value = true;
   }
 
