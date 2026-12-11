@@ -23,6 +23,8 @@ export const useSessionStore = defineStore('session', () => {
 
   async function login(username: string, password: string, captchaToken?: string) {
     pending.value = true;
+    // 先丢掉本地可能残留的旧会话：新登录和旧令牌不该有任何交集
+    if (getSession()) setSession(null);
     try {
       const result = await api.login(username, password, captchaToken);
       setSession({

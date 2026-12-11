@@ -51,6 +51,11 @@ function readSession(): Session | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Session;
     if (!parsed || !parsed.access_token) return null;
+    // 迁移：旧版本会话没有 device_id，令牌已无法刷新，直接丢弃而不是留着报错
+    if (!parsed.device_id) {
+      localStorage.removeItem(SESSION_KEY);
+      return null;
+    }
     return parsed;
   } catch {
     return null;
@@ -146,7 +151,9 @@ async function refreshToken(): Promise<string | null> {
         setSession(next);
         return data.access_token;
       })
-      .catch(() => {
+      .catch((err) => {
+        // 刷新被上游拒绝属于正常生命周期事件，界面只提示「请重新登录」，细节留在控制台
+        console.warn('[pikpak-edge] 刷新令牌被拒，已清除本地会话：', err);
         setSession(null);
         notifyAuthExpired();
         return null;
@@ -163,14 +170,18 @@ export async function rpc<T>(action: string, params: Record<string, unknown> = {
   const session = getSession();
   let token = session?.access_token;
 
-  if (session && session.expires_at && session.expires_at - Date.now() < 60_000) {
+  // 登录 / 注册 / 刷新 / 取资料这些 auth 动作自己就是拿令牌的，
+  // 绝不能被「旧会话要不要续期」干扰，否则用户会看到一个与登录无关的刷新错误。
+  const isAuthAction = action.startsWith('auth.');
+
+  if (!isAuthAction && session && session.expires_at && session.expires_at - Date.now() < 60_000) {
     token = (await refreshToken()) || undefined;
   }
 
   try {
     return await rpcRaw<T>(action, params, token);
   } catch (err) {
-    if (err instanceof ApiError && err.code === 'E_TOKEN_INVALID' && getSession()?.refresh_token) {
+    if (!isAuthAction && err instanceof ApiError && err.code === 'E_TOKEN_INVALID' && getSession()?.refresh_token) {
       const fresh = await refreshToken();
       if (fresh) return rpcRaw<T>(action, params, fresh);
     }

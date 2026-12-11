@@ -30,10 +30,19 @@ x-device-id: <device_id>              // 登录返回后必须一直带，PikPak
     "code": "E_TOKEN_INVALID",
     "message": "登录状态已失效，请重新登录",
     "status": 48,
-    "upstream": { "error": "unauthenticated", "error_code": 16, "httpStatus": 401 }
+    "upstream": {
+      "error": "unauthenticated",
+      "error_code": 16,
+      "error_description": "Unauthenticated, please re-login",
+      "httpStatus": 401,
+      "endpoint": "GET https://api-drive.mypikpak.com/drive/v1/files"
+    }
   }
 }
 ```
+
+`error.upstream.endpoint` 是**具体哪条上游接口**出的错。排障时先看它：
+`/v1/auth/signin` 是登录本身，`/v1/auth/token` 是刷新令牌，两者报错含义完全不同。
 
 `status` 是 PikPakWeb 原始 Status 数字（见 [PORTING.md](PORTING.md)），`code` 是语义化错误码，前端以 `code` 为准。
 

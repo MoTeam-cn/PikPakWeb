@@ -205,11 +205,17 @@ export async function pikpakFetch(cfg, options) {
       detail: '上游返回了非 JSON 响应（HTTP ' + res.status + '）',
     });
   }
-  return { httpStatus: res.status, json: json || {}, text };
+  return {
+    httpStatus: res.status,
+    json: json || {},
+    text,
+    // 报错时能一眼看出是哪条上游接口出的问题，避免「登录报错」其实是刷新报错这种误判
+    endpoint: init.method + ' ' + url.split('?')[0],
+  };
 }
 
 /** 把上游错误体翻译成统一异常 */
-function translateUpstream(json, httpStatus) {
+function translateUpstream(json, httpStatus, endpoint) {
   const error = json && json.error;
   const errorCode = json && json.error_code;
   const description = (json && (json.error_description || json.error)) || 'HTTP ' + httpStatus;
@@ -218,6 +224,7 @@ function translateUpstream(json, httpStatus) {
     error_code: errorCode === undefined ? null : errorCode,
     error_description: json && json.error_description ? json.error_description : null,
     httpStatus,
+    endpoint: endpoint || null,
   };
 
   const hasError = Boolean(error) || (errorCode !== undefined && errorCode !== 0 && errorCode !== null) || httpStatus >= 400;
@@ -264,7 +271,7 @@ function translateUpstream(json, httpStatus) {
 /** 上游请求 + 错误翻译，一步到位 */
 export async function pikpakCall(cfg, options) {
   const res = await pikpakFetch(cfg, options);
-  const translated = translateUpstream(res.json, res.httpStatus);
+  const translated = translateUpstream(res.json, res.httpStatus, res.endpoint);
   if (translated && translated.__error) throw translated.__error;
   return translated;
 }

@@ -97,6 +97,22 @@
    现在 `auth.login` 会把该地址作为 `E_CAPTCHA_REQUIRED` 的 `detail` 返回，登录页展示「打开人机校验页」
    并支持把 `captcha_token` 回填后重试（`params.captcha_token` 会跳过 init 直接用于 signin）。
 
+### 一个容易误判的现象
+
+上游 `invalid_grant` / `AccessProhibited` **只可能来自 `/v1/auth/token`（刷新）**，不可能来自
+`/v1/auth/signin`（登录）。`signin` 的错误词汇表是 `captcha_invalid` / `verification failed` /
+`invalid account or password`。所以「登录时冒出 AccessProhibited」一定是刷新流程在报错，不是登录在报错。
+
+实测证据：用**同一枚真实 captcha_token、同一个邮箱**，分别按 PikPakWeb 形态（只有 `client_id` +
+`X-Captcha-Token` 头）和本项目形态（`client_secret` + body 里的 `captcha_token` + `?client_id`）
+打 `/v1/auth/signin`，返回体逐字符一致。登录请求的移植是等价的。
+
+因此这一版额外做了三件事，避免旧会话污染登录：
+
+1. `auth.*` 动作不再参与「主动续期 / 401 重试」——登录自己就是拿令牌的，不该被旧令牌牵连。
+2. 读取本地会话时，没有 `device_id` 的旧会话直接丢弃（旧版残留）。
+3. 登录提交前先清空本地会话，旧令牌与新登录零交集。
+
 > 说明：以上对齐依据是 alist/OpenList 的公开实现与真实上游返回，**没有用真实账号验证刷新成功**（我这边没有凭据）。
 > 如果刷新仍然失败，前端行为是清会话 + 回登录页，不会卡死；这也是 alist 处理 4126 的方式（重新登录）。
 
