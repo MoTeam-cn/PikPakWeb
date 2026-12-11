@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue';
-import { NButton, NForm, NFormItem, NInput, NModal } from 'naive-ui';
+import { NButton, NFlex, NForm, NFormItem, NInput, NModal, NText } from 'naive-ui';
 
 export interface HashPayload {
   name: string;
@@ -42,7 +42,7 @@ function submit() {
   >
     <n-form label-placement="top" @submit.prevent="submit">
       <n-form-item label="保存到">
-        <span class="pe-muted">{{ props.folderName || '我的文件' }}</span>
+        <n-text depth="3">{{ props.folderName || '我的文件' }}</n-text>
       </n-form-item>
       <n-form-item label="文件名（含扩展名）">
         <n-input v-model:value="form.name" placeholder="例如：某部电影.mp4" />
@@ -53,13 +53,13 @@ function submit() {
       <n-form-item label="Gcid（SHA1 特征码）">
         <n-input v-model:value="form.hash" placeholder="40 位十六进制" />
       </n-form-item>
-      <div class="pe-muted">上游存在同 hash 文件时会立即完成，不消耗流量。</div>
+      <n-text depth="3" style="font-size: 12px">上游存在同 hash 文件时会立即完成，不消耗流量。</n-text>
     </n-form>
     <template #footer>
-      <div class="pe-row" style="justify-content: flex-end">
+      <n-flex justify="end" :size="8">
         <n-button :disabled="props.loading" @click="emit('update:show', false)">取消</n-button>
         <n-button type="primary" :loading="props.loading" @click="submit">导入</n-button>
-      </div>
+      </n-flex>
     </template>
   </n-modal>
 </template>

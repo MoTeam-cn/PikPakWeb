@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { NButton, NForm, NFormItem, NInput, NModal, NTag } from 'naive-ui';
+import { NButton, NFlex, NForm, NFormItem, NInput, NModal, NTag, NText } from 'naive-ui';
 
 const props = defineProps<{ show: boolean; folderName?: string; loading?: boolean }>();
 const emit = defineEmits<{
@@ -51,15 +51,15 @@ function submit() {
           autofocus
         />
       </n-form-item>
-      <div class="pe-muted">已识别 {{ urls.length }} 条链接</div>
+      <n-text depth="3" style="font-size: 12px">已识别 {{ urls.length }} 条链接</n-text>
     </n-form>
     <template #footer>
-      <div class="pe-row" style="justify-content: flex-end">
+      <n-flex justify="end" :size="8">
         <n-button :disabled="props.loading" @click="emit('update:show', false)">取消</n-button>
         <n-button type="primary" :loading="props.loading" :disabled="!urls.length" @click="submit">
           添加 {{ urls.length || '' }} 个任务
         </n-button>
-      </div>
+      </n-flex>
     </template>
   </n-modal>
 </template>

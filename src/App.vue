@@ -10,31 +10,18 @@ import {
   darkTheme,
   dateZhCN,
   zhCN,
-  type GlobalThemeOverrides,
 } from 'naive-ui';
 import { useUiStore } from '@/stores/ui';
 
 const ui = useUiStore();
-
 const theme = computed(() => (ui.isDark ? darkTheme : null));
-
-const themeOverrides: GlobalThemeOverrides = {
-  common: {
-    primaryColor: '#18a058',
-    primaryColorHover: '#36ad6a',
-    primaryColorPressed: '#0c7a43',
-    primaryColorSuppl: '#36ad6a',
-    borderRadius: '10px',
-    borderRadiusSmall: '8px',
-  },
-};
 </script>
 
 <template>
-  <n-config-provider :theme="theme" :theme-overrides="themeOverrides" :locale="zhCN" :date-locale="dateZhCN">
+  <n-config-provider :theme="theme" :locale="zhCN" :date-locale="dateZhCN">
     <n-global-style />
     <n-loading-bar-provider>
-      <n-message-provider :max="4" placement="top">
+      <n-message-provider :max="4">
         <n-dialog-provider>
           <n-notification-provider :max="3">
             <router-view />

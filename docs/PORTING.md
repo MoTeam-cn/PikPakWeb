@@ -261,7 +261,7 @@ node -e "import('./edge-core/pikpak-core.js').then(async m => {
 | `pikpak-core.js` | 139 | 路由装配 + /api/stream 代理 + 健康检查 |
 
 前端同样拆分：视图只做布局与状态，业务在 `composables/`（useFeedback / useFileActions / useFileInteraction），
-渲染在 `components/files/`（FileTable / FilesToolbar），样式在 `src/styles/views/*.scss`。
+表格渲染在 `components/files/FileTable.vue`；其余界面一律用 naive-ui 组件原生拼装（见第八节），不再维护自定义样式表。
 
 ### captcha_token 与 device_id 绑定
 
@@ -297,14 +297,25 @@ POST /api/rpc {"action":"auth.login","params":{"username":"<假邮箱>","passwor
 
 - **单击文件夹 = 进入**，单击文件 = 选中，双击文件 = 预览；Ctrl/⌘ 单击多选
 - 悬停行显示「预览 / 下载 / 更多」，右键出完整菜单（打开、下载、重命名、复制到、移动到、移入回收站）
-- 工具栏拆成「导航条」（返回上级 + 面包屑 + 搜索 + 排序 + 视图切换）与「动作条」（新建/离线/秒传；
+- 工具栏拆成「导航条」（面包屑 + 搜索 + 排序 + 刷新）与「动作条」（新建/离线/秒传；
   有选中项时自动切成 打开/下载/重命名/复制移动/删除）
 - 键盘：`Backspace` 返回上级、`Enter` 打开选中、`Delete` 移入回收站、`F2` 重命名
 - 空目录、空回收站、出错都有带按钮的空状态；底部固定显示「共 N 项 / 已选 M 项」
 - 回收站每行直接给「恢复 / 删除」，不用先勾选再点顶部按钮
 - 人机校验改成应用内弹窗（iframe 内嵌校验页），过完校验自动回传 token 并自动重登
 
-## 八、本期未移植（留给二期）
+## 八、UI 层：naive-ui 原生布局（2026-12-11 重做）
+
+第一版页面是手搓 div + 自定义 SCSS 变量（`--pe-*`）+ 自建工具栏 / 自建网格视图，观感与 naive-ui 的默认规范脱节。现在整层重做：
+
+- **外壳**：`n-layout has-sider position="absolute"` + `n-layout-sider`（240 / 折叠 64，`show-trigger`）+ `n-menu`；sider 底部是 `n-progress` 容量条；`n-layout-header` 56px 放路由标题、VIP `n-tag`、主题切换、用户 `n-dropdown`。
+- **主题**：`n-config-provider` 只切 `darkTheme` + `zhCN/dateZhCN`，没有 `themeOverrides`；`ui` store 只存 `theme/collapsed/proxyDownload`，持久化到 `pikpak-edge.prefs.v1`。
+- **页面**：统一 `n-card`（`size="small"`）+ 卡头工具条 + `n-data-table`（`size="small"`、`scroll-x`、`#empty` 用 `n-empty`）；错误用 `n-alert`；反馈走 `useMessage / useDialog / useNotification`。
+- **对话框**：`n-modal preset="card"` + `n-form / n-form-item`，删掉了自建 modal 类与自定义遮罩。
+- **样式**：`src/styles/` 只剩 `base.scss`（reset + 系统字体栈）与 `main.scss`；组件内 scoped 样式只做布局（flex / gap / height / padding），不写颜色、阴影、渐变、自定义变量。
+- **网格视图**：已删除。原来手搓的方格卡片不符合 naive 规范；要恢复就用 `n-grid` + `n-gi`——注意 `n-grid` 只渲染 `n-gi` 子节点，直接塞 `n-card` 会被静默丢弃。
+
+## 九、本期未移植（留给二期）
 
 - 文件上传（分片 `UPLOAD_TYPE_RESUMABLE` 全流程）
 - 手机号验证码登录 / 注册（需图形验证码交互）

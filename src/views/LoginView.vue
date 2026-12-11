@@ -4,15 +4,20 @@ import { useRoute, useRouter } from 'vue-router';
 import {
   NAlert,
   NButton,
+  NCard,
+  NFlex,
   NForm,
   NFormItem,
+  NIcon,
   NInput,
   NStep,
   NSteps,
   NTabPane,
   NTabs,
+  NText,
   useMessage,
 } from 'naive-ui';
+import { CloudOutline } from '@vicons/ionicons5';
 import { ApiError, api } from '@/api/client';
 import CaptchaDialog from '@/components/dialogs/CaptchaDialog.vue';
 import { useSessionStore } from '@/stores/session';
@@ -33,7 +38,7 @@ const regionBlocked = ref(false);
 const diagnoseNote = ref('');
 const captchaFromCallback = ref(false);
 const captchaDialog = ref(false);
-const captchaRedirectUri = ref("");
+const captchaRedirectUri = ref('');
 
 const CAPTCHA_KEY = 'pikpak-edge.captcha-token';
 
@@ -79,7 +84,7 @@ async function submitLogin() {
         const detail = err.detail as { captcha_url?: string; redirect_uri?: string } | string;
         captchaUrl.value = typeof detail === 'string' ? detail : detail.captcha_url || '';
         captchaRedirectUri.value = typeof detail === 'string' ? '' : detail.redirect_uri || '';
-        if (captchaUrl.value) captchaDialog.value = true; // 直接开应用内弹窗，用户不用切窗口
+        if (captchaUrl.value) captchaDialog.value = true;
       }
       // signin 返回 invalid_grant / AccessProhibited：上游按出口地区/风控拒绝，与请求体无关
       const upstreamText = String(err.detail ?? '') + (err.endpoint ?? '');
@@ -90,7 +95,8 @@ async function submitLogin() {
       if (regionBlocked.value) {
         try {
           const info = await api.diagnose();
-          diagnoseNote.value = '上游判定出口地区：' + (info.country_code || '未知') + (info.human_captcha_required ? '（要求人工人机校验）' : '');
+          diagnoseNote.value =
+            '上游判定出口地区：' + (info.country_code || '未知') + (info.human_captcha_required ? '（要求人工人机校验）' : '');
         } catch {
           diagnoseNote.value = '';
         }
@@ -175,20 +181,15 @@ async function submitSignup() {
 
 <template>
   <div class="login-page">
-    <div class="login-hero">
-      <div class="hero-logo">P</div>
-      <h1>PikPak Edge</h1>
-      <p class="hero-sub">运行在边缘节点的 PikPak 第三方站点平台</p>
-      <ul class="hero-list">
-        <li>同一份边缘函数代码，可部署到 Cloudflare Pages 或 EdgeOne Makers</li>
-        <li>无状态架构：访问令牌只留在浏览器，边缘侧不落库</li>
-        <li>全量移植 PikPakWeb 的文件、离线下载、回收站、会员接口</li>
-      </ul>
-    </div>
+    <n-card class="login-card" :bordered="true">
+      <n-flex vertical align="center" :size="2" style="margin-bottom: 16px">
+        <n-icon :size="30" color="#18a058"><cloud-outline /></n-icon>
+        <n-text strong style="font-size: 18px; line-height: 1.4">PikPak Edge</n-text>
+        <n-text depth="3" style="font-size: 12px">PikPak 第三方网页客户端</n-text>
+      </n-flex>
 
-    <div class="login-panel">
-      <n-tabs v-model:value="tab" type="segment" animated>
-        <n-tab-pane name="login" tab="账号登录">
+      <n-tabs v-model:value="tab" type="line" animated>
+        <n-tab-pane name="login" tab="登录">
           <n-form label-placement="top" @submit.prevent="submitLogin">
             <n-form-item label="邮箱 / 手机号">
               <n-input v-model:value="loginForm.username" placeholder="you@example.com" autofocus />
@@ -202,41 +203,44 @@ async function submitSignup() {
                 @keyup.enter="submitLogin"
               />
             </n-form-item>
+
             <n-alert v-if="captchaFromCallback" type="success" :bordered="false" style="margin-bottom: 12px">
-              人机校验已通过，captcha_token 已自动填入，直接点登录即可。
+              人机校验已通过，captcha_token 已自动填入。
             </n-alert>
+
             <n-alert v-if="loginError" type="error" :bordered="false" style="margin-bottom: 12px">
               <div>{{ loginError }}</div>
               <div v-if="regionBlocked" style="margin-top: 8px; line-height: 1.7">
-              <strong>这不是账号或密码的问题</strong>：PikPak 的登录接口按出口 IP 所属地区做限制，
-              当前环境被判定为受限地区，会直接返回 <code>invalid_grant: AccessProhibited</code>。
-              <div v-if="diagnoseNote" class="pe-muted" style="margin-top: 4px">{{ diagnoseNote }}</div>
-              <div class="pe-muted" style="margin-top: 4px">
-                解决方式：把站点部署到境外边缘节点（Cloudflare Pages / EdgeOne Makers），
-                或本地用 <code>PIKPAK_PROXY</code> 指一个境外代理再启动。
+                <n-text depth="2" style="font-size: 13px">
+                  PikPak 的登录接口按出口 IP 所属地区限制，当前环境被判定为受限地区，会返回
+                  invalid_grant: AccessProhibited，与账号密码无关。
+                </n-text>
+                <div v-if="diagnoseNote">
+                  <n-text depth="3" style="font-size: 12px">{{ diagnoseNote }}</n-text>
+                </div>
+                <n-text depth="3" style="display: block; margin-top: 4px; font-size: 12px">
+                  解决方式：部署到境外边缘节点（Cloudflare Pages / EdgeOne Makers），或本地用 PIKPAK_PROXY 指向境外代理。
+                </n-text>
               </div>
-            </div>
-            <div v-if="captchaUrl" style="margin-top: 8px">
+              <div v-if="captchaUrl" style="margin-top: 8px">
                 <n-button tag="a" :href="captchaUrl" target="_blank" size="tiny" type="primary" secondary>
                   打开人机校验页
                 </n-button>
-                <div class="pe-muted" style="margin-top: 6px">
-                  在新标签页过完校验后会自动跳回本站 <code>/captcha-callback</code> 并带上 token，
-                  再回登录页即可直接登录（也可以手动把地址里的 captcha_token 贴到下面）。
-                </div>
+                <n-text depth="3" style="display: block; margin-top: 6px; font-size: 12px">
+                  在新标签页过完校验会跳回本站 /captcha-callback 并自动回填 token。
+                </n-text>
                 <n-input v-model:value="captchaToken" size="small" placeholder="captcha_token（可留空）" style="margin-top: 6px" />
               </div>
             </n-alert>
-            <n-button type="primary" block size="large" :loading="loginLoading" attr-type="submit">
-              登录
-            </n-button>
+
+            <n-button type="primary" block :loading="loginLoading" attr-type="submit">登录</n-button>
           </n-form>
-          <p class="pe-muted tip">
-            密码只在本站边缘函数中代转发给 PikPak 官方接口，不写入任何存储。
-          </p>
+          <n-text depth="3" style="display: block; margin-top: 12px; font-size: 12px">
+            密码只经本站边缘函数转发给 PikPak 官方接口，不写入任何存储。
+          </n-text>
         </n-tab-pane>
 
-        <n-tab-pane name="register" tab="注册新账号">
+        <n-tab-pane name="register" tab="注册账号">
           <n-steps :current="step + 1" size="small" style="margin-bottom: 18px">
             <n-step title="邮箱" />
             <n-step title="验证码" />
@@ -254,10 +258,10 @@ async function submitSignup() {
             <n-form-item :label="'发送至 ' + reg.email + ' 的 6 位验证码'">
               <n-input v-model:value="reg.code" placeholder="000000" maxlength="6" autofocus @keyup.enter="verifyCode" />
             </n-form-item>
-            <div class="pe-row">
+            <n-flex :size="8">
               <n-button quaternary @click="step = 0">上一步</n-button>
-              <n-button type="primary" class="pe-grow" :loading="regLoading" @click="verifyCode">校验验证码</n-button>
-            </div>
+              <n-button type="primary" style="flex: 1" :loading="regLoading" @click="verifyCode">校验验证码</n-button>
+            </n-flex>
           </n-form>
 
           <n-form v-else label-placement="top" @submit.prevent="submitSignup">
@@ -271,10 +275,10 @@ async function submitSignup() {
                 @keyup.enter="submitSignup"
               />
             </n-form-item>
-            <div class="pe-row">
+            <n-flex :size="8">
               <n-button quaternary @click="step = 1">上一步</n-button>
-              <n-button type="primary" class="pe-grow" :loading="regLoading" @click="submitSignup">完成注册</n-button>
-            </div>
+              <n-button type="primary" style="flex: 1" :loading="regLoading" @click="submitSignup">完成注册</n-button>
+            </n-flex>
           </n-form>
 
           <n-alert v-if="regError" type="error" :bordered="false" style="margin-top: 12px">
@@ -282,7 +286,7 @@ async function submitSignup() {
           </n-alert>
         </n-tab-pane>
       </n-tabs>
-    </div>
+    </n-card>
 
     <captcha-dialog
       v-model:show="captchaDialog"
@@ -294,5 +298,16 @@ async function submitSignup() {
 </template>
 
 <style scoped lang="scss">
-@use "@/styles/views/login";
+.login-page {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.login-card {
+  width: 420px;
+  max-width: 100%;
+}
 </style>

@@ -1,21 +1,28 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, h, onBeforeUnmount, onMounted, ref } from 'vue';
 import {
   NButton,
-  NCheckbox,
+  NCard,
+  NDataTable,
   NEmpty,
+  NFlex,
+  NForm,
+  NFormItem,
   NIcon,
   NInput,
   NProgress,
-  NSpin,
+  NSpace,
+  NSwitch,
   NTag,
+  NText,
   useDialog,
   useMessage,
+  type DataTableColumns,
 } from 'naive-ui';
-import { AddOutline, CloudDownloadOutline, RefreshOutline, TrashOutline } from '@vicons/ionicons5';
+import { CloudDownloadOutline, RefreshOutline, TrashOutline } from '@vicons/ionicons5';
 import { api } from '@/api/client';
 import type { OfflineTask } from '@/api/types';
-import { formatBytes, formatDate, formatPercent } from '@/utils/format';
+import { formatBytes, formatDate } from '@/utils/format';
 
 const message = useMessage();
 const dialog = useDialog();
@@ -90,16 +97,16 @@ async function addTasks() {
   }
 }
 
-function confirmDelete(targets: string[]) {
-  if (!targets.length) return;
+function confirmDelete(ids: string[]) {
+  if (!ids.length) return;
   dialog.warning({
     title: '删除任务',
-    content: '确定删除选中的 ' + targets.length + ' 个离线任务吗？已完成的文件不会被删除。',
+    content: '确定删除选中的 ' + ids.length + ' 个离线任务吗？已完成的文件不会被删除。',
     positiveText: '删除',
     negativeText: '取消',
     onPositiveClick: async () => {
       try {
-        await api.offlineDelete(targets);
+        await api.offlineDelete(ids);
         selected.value = [];
         message.success('已删除');
         await load(true);
@@ -110,11 +117,74 @@ function confirmDelete(targets: string[]) {
   });
 }
 
-function toggle(id: string) {
-  selected.value = selected.value.includes(id)
-    ? selected.value.filter((item) => item !== id)
-    : selected.value.concat(id);
-}
+const columns = computed<DataTableColumns<OfflineTask>>(() => [
+  { type: 'selection' },
+  {
+    title: '名称',
+    key: 'name',
+    minWidth: 240,
+    render: (task) =>
+      h('div', { style: 'display: flex; align-items: center; gap: 8px; min-width: 0' }, [
+        h(NIcon, { size: 18, color: '#18a058' }, { default: () => h(CloudDownloadOutline) }),
+        h(
+          'span',
+          { title: task.name, style: 'overflow: hidden; text-overflow: ellipsis; white-space: nowrap' },
+          task.name || '未命名任务',
+        ),
+      ]),
+  },
+  {
+    title: '状态',
+    key: 'phase',
+    width: 110,
+    render: (task) => {
+      const meta = phaseMeta(task.phase);
+      return h(NTag, { size: 'small', type: meta.type, bordered: false }, { default: () => meta.label });
+    },
+  },
+  {
+    title: '大小',
+    key: 'file_size',
+    width: 110,
+    align: 'right',
+    render: (task) => formatBytes(task.file_size),
+  },
+  {
+    title: '进度',
+    key: 'progress',
+    width: 180,
+    render: (task) => {
+      const percent = progressOf(task);
+      const status = task.phase === 'PHASE_TYPE_ERROR' ? 'error' : task.phase === 'PHASE_TYPE_COMPLETE' ? 'success' : 'default';
+      return h(NProgress, {
+        type: 'line',
+        percentage: percent,
+        height: 8,
+        status,
+        showIndicator: false,
+        style: 'margin-top: 6px',
+      });
+    },
+  },
+  {
+    title: '创建时间',
+    key: 'created_time',
+    width: 180,
+    render: (task) => formatDate(task.created_time),
+  },
+  {
+    title: '操作',
+    key: 'actions',
+    width: 80,
+    align: 'right',
+    render: (task) =>
+      h(
+        NButton,
+        { text: true, type: 'error', size: 'small', onClick: () => confirmDelete([task.id]) },
+        { default: () => '删除' },
+      ),
+  },
+]);
 
 onMounted(() => {
   void load();
@@ -129,88 +199,57 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="page">
-    <div class="add-panel pe-panel">
-      <div class="pe-row" style="margin-bottom: 10px">
-        <n-icon size="18" color="#18a058"><cloud-download-outline /></n-icon>
-        <strong>新建离线任务</strong>
-        <span class="pe-muted">支持磁力链接、HTTP/HTTPS、ED2K，每行一条</span>
-      </div>
-      <n-input
-        v-model:value="urlText"
-        type="textarea"
-        :autosize="{ minRows: 2, maxRows: 6 }"
-        placeholder="magnet:?xt=urn:btih:..."
-      />
-      <div class="pe-row" style="margin-top: 10px; justify-content: flex-end">
-        <n-button type="primary" :loading="adding" @click="addTasks">
-          <template #icon><n-icon><add-outline /></n-icon></template>
-          提交任务
-        </n-button>
-      </div>
-    </div>
+  <n-space vertical :size="16">
+    <n-card size="small" title="添加离线任务">
+      <n-form>
+        <n-form-item label="下载链接（每行一条，支持磁力链接 / HTTP / ED2K）" :show-feedback="false">
+          <n-input
+            v-model:value="urlText"
+            type="textarea"
+            :autosize="{ minRows: 3, maxRows: 6 }"
+            placeholder="magnet:?xt=urn:btih:..."
+          />
+        </n-form-item>
+        <n-flex justify="end">
+          <n-button type="primary" :loading="adding" @click="addTasks">提交任务</n-button>
+        </n-flex>
+      </n-form>
+    </n-card>
 
-    <div class="list-panel pe-panel">
-      <div class="list-head">
-        <div class="pe-row pe-grow">
-          <strong>任务列表</strong>
-          <n-tag size="small" :bordered="false">{{ tasks.length }} 个</n-tag>
-          <n-tag v-if="pendingCount" size="small" type="info" :bordered="false">{{ pendingCount }} 个进行中</n-tag>
-        </div>
-        <div class="pe-row">
-          <n-checkbox v-model:checked="autoRefresh" size="small">每 5 秒自动刷新</n-checkbox>
-          <n-button quaternary circle :loading="loading" title="刷新" @click="load()">
+    <n-card size="small" title="任务列表">
+      <template #header-extra>
+        <n-flex align="center" :size="12">
+          <n-text depth="3">自动刷新</n-text>
+          <n-switch v-model:value="autoRefresh" size="small" />
+          <n-text depth="3">{{ pendingCount }} 个进行中</n-text>
+          <n-button quaternary circle size="small" :loading="loading" @click="load()">
             <template #icon><n-icon><refresh-outline /></n-icon></template>
           </n-button>
-          <n-button
-            size="small"
-            type="error"
-            secondary
-            :disabled="!selected.length"
-            @click="confirmDelete(selected)"
-          >
+          <n-button size="small" type="error" secondary :disabled="!selected.length" @click="confirmDelete(selected)">
             <template #icon><n-icon><trash-outline /></n-icon></template>
             删除所选
           </n-button>
-        </div>
-      </div>
+        </n-flex>
+      </template>
 
-      <n-spin :show="loading">
-        <n-empty v-if="error" :description="error" style="padding: 40px 0" />
-        <n-empty v-else-if="!tasks.length" description="暂无离线任务" style="padding: 48px 0" />
-        <div v-else class="task-list">
-          <div v-for="task in tasks" :key="task.id" class="task" :class="{ 'is-selected': selected.includes(task.id) }">
-            <n-checkbox :checked="selected.includes(task.id)" @update:checked="toggle(task.id)" />
-            <div class="pe-grow">
-              <div class="task-name pe-ellipsis" :title="task.name">{{ task.name || '未命名任务' }}</div>
-              <div class="task-meta">
-                <n-tag size="tiny" :type="phaseMeta(task.phase).type" :bordered="false">
-                  {{ phaseMeta(task.phase).label }}
-                </n-tag>
-                <span class="pe-muted">{{ formatBytes(task.file_size) }}</span>
-                <span class="pe-muted">{{ formatDate(task.created_time) }}</span>
-                <span v-if="task.message" class="pe-muted">{{ task.message }}</span>
-              </div>
-              <n-progress
-                v-if="task.phase === 'PHASE_TYPE_RUNNING'"
-                type="line"
-                :percentage="progressOf(task)"
-                :height="6"
-                :show-indicator="false"
-                style="margin-top: 6px"
-              />
-            </div>
-            <span class="pe-mono progress-text">{{ formatPercent(progressOf(task) / 100) }}</span>
-            <n-button quaternary circle size="small" title="删除任务" @click="confirmDelete([task.id])">
-              <template #icon><n-icon><trash-outline /></n-icon></template>
-            </n-button>
-          </div>
-        </div>
-      </n-spin>
-    </div>
-  </div>
+      <n-space vertical :size="12">
+        <n-text v-if="error" type="error">{{ error }}</n-text>
+        <n-data-table
+          size="small"
+          :columns="columns"
+          :data="tasks"
+          :loading="loading"
+          :row-key="(task: OfflineTask) => task.id"
+          :checked-row-keys="selected"
+          :pagination="false"
+          :scroll-x="900"
+          @update:checked-row-keys="(keys: Array<string | number>) => (selected = keys.map(String))"
+        >
+          <template #empty>
+            <n-empty description="暂无离线任务" style="padding: 32px 0" />
+          </template>
+        </n-data-table>
+      </n-space>
+    </n-card>
+  </n-space>
 </template>
-
-<style scoped lang="scss">
-@use "@/styles/views/offline";
-</style>

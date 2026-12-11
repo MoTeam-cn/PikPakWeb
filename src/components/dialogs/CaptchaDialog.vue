@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from 'vue';
-import { NAlert, NButton, NIcon, NInput, NModal, NSpin } from 'naive-ui';
+import { NAlert, NButton, NFlex, NIcon, NInput, NModal, NSpin, NText } from 'naive-ui';
 import { OpenOutline } from '@vicons/ionicons5';
 
 /**
@@ -109,7 +109,10 @@ onBeforeUnmount(stop);
     </n-alert>
 
     <div class="frame-wrap">
-      <n-spin v-if="loading" style="position: absolute; inset: 0; display: flex; align-items: center; justify-content: center" />
+      <n-spin
+        v-if="loading"
+        style="position: absolute; inset: 0; display: flex; align-items: center; justify-content: center"
+      />
       <iframe
         ref="frame"
         :src="props.url"
@@ -120,27 +123,31 @@ onBeforeUnmount(stop);
       />
     </div>
 
-    <div v-if="props.redirectUri" class="redirect-hint pe-muted">
+    <n-text
+      v-if="props.redirectUri"
+      depth="3"
+      style="display: block; margin-top: 8px; font-size: 12px; word-break: break-all"
+    >
       过完校验会回到：<code>{{ props.redirectUri }}</code>
-    </div>
+    </n-text>
     <n-alert v-if="waited > 100" type="warning" :bordered="false" style="margin-top: 8px">
       一直没收到回传？可能是校验页在 iframe 里被限制，或回跳地址指向了别的端口。
       点左下角「在新窗口打开」完成，然后把地址里的 <code>captcha_token</code> 粘贴到下面。
     </n-alert>
 
-    <div class="manual">
+    <n-flex align="center" :size="8" style="margin-top: 10px">
       <n-input v-model:value="manual" size="small" placeholder="或手动粘贴 captcha_token" />
       <n-button size="small" type="primary" :disabled="!manual.trim()" @click="finish(manual.trim())">使用</n-button>
-    </div>
+    </n-flex>
 
     <template #footer>
-      <div class="pe-row" style="justify-content: space-between">
+      <n-flex justify="space-between">
         <n-button quaternary size="small" @click="openExternal">
           <template #icon><n-icon><open-outline /></n-icon></template>
           在新窗口打开
         </n-button>
         <n-button @click="emit('update:show', false)">取消</n-button>
-      </div>
+      </n-flex>
     </template>
   </n-modal>
 </template>
@@ -149,27 +156,14 @@ onBeforeUnmount(stop);
 .frame-wrap {
   position: relative;
   height: min(58vh, 480px);
-  border: 1px solid var(--pe-border);
-  border-radius: 10px;
+  border: 1px solid var(--n-border-color);
+  border-radius: 6px;
   overflow: hidden;
-  background: rgba(128, 128, 128, 0.06);
 }
 
 .frame {
   width: 100%;
   height: 100%;
   border: 0;
-}
-
-.manual {
-  display: flex;
-  gap: 8px;
-  margin-top: 10px;
-}
-
-.redirect-hint {
-  margin-top: 8px;
-  font-size: 12px;
-  word-break: break-all;
 }
 </style>

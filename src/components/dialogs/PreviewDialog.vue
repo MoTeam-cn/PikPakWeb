@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { NButton, NModal, NSpin } from 'naive-ui';
+import { NButton, NFlex, NModal, NSpin, NText } from 'naive-ui';
 import { streamUrl } from '@/api/client';
 import type { PikPakFile } from '@/api/types';
 import { fileKindOf, formatBytes } from '@/utils/format';
@@ -40,17 +40,23 @@ function download() {
       <n-spin size="large" />
     </div>
     <template v-else>
-      <div v-if="!link" class="pe-muted" style="padding: 32px; text-align: center">
+      <n-text v-if="!link" depth="3" style="display: block; padding: 32px; text-align: center">
         该文件暂无可用直链（可能是文件夹、未完成的任务或需要 VIP 权限）。
-      </div>
-      <video v-else-if="kind === 'video'" :src="src" controls autoplay style="width: 100%; max-height: 70vh; border-radius: 10px" />
+      </n-text>
+      <video
+        v-else-if="kind === 'video'"
+        :src="src"
+        controls
+        autoplay
+        style="width: 100%; max-height: 70vh; border-radius: 6px"
+      />
       <audio v-else-if="kind === 'audio'" :src="src" controls style="width: 100%" />
       <img v-else-if="kind === 'image'" :src="src" alt="" style="width: 100%; max-height: 70vh; object-fit: contain" />
-      <iframe v-else :src="src" style="width: 100%; height: 70vh; border: 0; border-radius: 10px" />
-      <div class="pe-row" style="justify-content: space-between; margin-top: 12px">
-        <span class="pe-muted">{{ props.file ? formatBytes(props.file.size) : '' }}</span>
+      <iframe v-else :src="src" style="width: 100%; height: 70vh; border: 0; border-radius: 6px" />
+      <n-flex align="center" justify="space-between" style="margin-top: 12px">
+        <n-text depth="3">{{ props.file ? formatBytes(props.file.size) : '' }}</n-text>
         <n-button v-if="link" type="primary" secondary @click="download">下载到本地</n-button>
-      </div>
+      </n-flex>
     </template>
   </n-modal>
 </template>

@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { NAlert, NButton, NIcon, NInput, useMessage } from 'naive-ui';
+import { NButton, NCard, NFlex, NInput, NResult, useMessage } from 'naive-ui';
 import { api } from '@/api/client';
-import { CheckmarkCircleOutline } from '@vicons/ionicons5';
 
 /**
  * 人工人机校验的回跳页。
@@ -35,7 +34,6 @@ onMounted(async () => {
   } catch {
     /* 忽略 */
   }
-  // 写进边缘侧缓存：之后所有请求复用这枚 token，不再触发 init（init 限流很紧）
   try {
     await api.submitCaptcha(token.value);
   } catch {
@@ -66,36 +64,30 @@ function back() {
 
 <template>
   <div class="wrap">
-    <div class="card">
-      <div class="pe-row" style="gap: 8px; margin-bottom: 10px">
-        <n-icon size="20" color="#18a058"><checkmark-circle-outline /></n-icon>
-        <strong>人机校验回调</strong>
-      </div>
-
-      <n-alert v-if="token && embedded" type="success" :bordered="false">
-        校验已通过，token 已回传并缓存，可以直接关闭这个窗口。
-      </n-alert>
-      <n-alert v-else-if="token" type="success" :bordered="false">
-        已捕获 captcha_token 并缓存，回到登录页即可直接登录。
-      </n-alert>
-      <n-alert v-else type="warning" :bordered="false">
-        地址里没有 captcha_token。请确认校验已通过，且回跳地址带了参数。
-      </n-alert>
-
-      <n-input
-        v-if="token"
-        v-model:value="token"
-        type="textarea"
-        :autosize="{ minRows: 3, maxRows: 6 }"
-        readonly
-        style="margin-top: 12px"
-      />
-
-      <div class="pe-row" style="margin-top: 14px; justify-content: flex-end; gap: 8px">
-        <n-button v-if="token" secondary @click="copy">复制</n-button>
-        <n-button type="primary" @click="back">回到登录页</n-button>
-      </div>
-    </div>
+    <n-card style="width: min(560px, 100%)">
+      <n-result
+        :status="token ? 'success' : 'warning'"
+        :title="token ? '人机校验已通过' : '缺少校验令牌'"
+        :description="
+          token
+            ? embedded
+              ? '校验令牌已回传并缓存，可以关闭这个窗口。'
+              : '校验令牌已缓存，回到登录页即可直接登录。'
+            : '地址里没有 captcha_token，请确认校验已通过且回跳地址带了参数。'
+        "
+      >
+        <template #footer>
+          <n-flex v-if="token" vertical :size="12" style="text-align: left">
+            <n-input v-model:value="token" type="textarea" :autosize="{ minRows: 3, maxRows: 6 }" readonly />
+            <n-flex justify="end" :size="8">
+              <n-button secondary @click="copy">复制</n-button>
+              <n-button type="primary" @click="back">回到登录页</n-button>
+            </n-flex>
+          </n-flex>
+          <n-button v-else type="primary" @click="back">回到登录页</n-button>
+        </template>
+      </n-result>
+    </n-card>
   </div>
 </template>
 
@@ -105,15 +97,6 @@ function back() {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--pe-bg);
   padding: 24px;
-}
-
-.card {
-  width: min(560px, 100%);
-  background: var(--pe-panel);
-  border: 1px solid var(--pe-border);
-  border-radius: 16px;
-  padding: 20px;
 }
 </style>

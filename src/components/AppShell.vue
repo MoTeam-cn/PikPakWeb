@@ -5,19 +5,24 @@ import {
   NAvatar,
   NButton,
   NDropdown,
+  NFlex,
   NIcon,
   NLayout,
   NLayoutContent,
   NLayoutHeader,
   NLayoutSider,
   NMenu,
+  NProgress,
   NTag,
+  NText,
   NTooltip,
   useMessage,
+  type DropdownOption,
   type MenuOption,
 } from 'naive-ui';
 import {
   CloudDownloadOutline,
+  CloudOutline,
   FolderOpenOutline,
   LogOutOutline,
   MoonOutline,
@@ -27,9 +32,9 @@ import {
   TrashOutline,
 } from '@vicons/ionicons5';
 import { onAuthExpired } from '@/api/client';
+import { useFilesStore } from '@/stores/files';
 import { useSessionStore } from '@/stores/session';
 import { useUiStore } from '@/stores/ui';
-import { useFilesStore } from '@/stores/files';
 import { formatBytes } from '@/utils/format';
 
 const session = useSessionStore();
@@ -49,22 +54,25 @@ const menuOptions = computed<MenuOption[]>(() => [
 
 const activeKey = computed(() => (typeof route.name === 'string' ? route.name : 'files'));
 
-const userMenu = [
+const userMenu: DropdownOption[] = [
   { label: '账号信息', key: 'account' },
+  { type: 'divider', key: 'd1' },
   { label: '退出登录', key: 'logout' },
 ];
 
-const quotaText = computed(() => {
-  if (!session.quota) return '容量读取中…';
-  return formatBytes(session.quota.usage) + ' / ' + formatBytes(session.quota.limit);
-});
-
 const quotaPercent = computed(() => {
-  if (!session.quota) return 0;
-  const limit = Number(session.quota.limit);
-  const usage = Number(session.quota.usage);
+  const quota = session.quota;
+  if (!quota) return 0;
+  const limit = Number(quota.limit);
+  const usage = Number(quota.usage);
   if (!limit) return 0;
   return Math.min(100, Math.round((usage / limit) * 100));
+});
+
+const quotaText = computed(() => {
+  const quota = session.quota;
+  if (!quota) return '容量读取中';
+  return formatBytes(quota.usage) + ' / ' + formatBytes(quota.limit);
 });
 
 function onMenu(key: string) {
@@ -86,7 +94,6 @@ onMounted(() => {
   if (session.isLoggedIn && !session.quota) void session.refreshAccount();
 });
 
-// 刷新令牌被拒时，边缘侧已经清空会话，这里把用户送回登录页
 const offAuthExpired = onAuthExpired(() => {
   message.error('登录状态已失效，请重新登录');
   files.reset();
@@ -97,77 +104,73 @@ onBeforeUnmount(offAuthExpired);
 </script>
 
 <template>
-  <n-layout has-sider style="height: 100vh">
+  <n-layout has-sider position="absolute">
     <n-layout-sider
       bordered
       collapse-mode="width"
       :collapsed-width="64"
-      :width="228"
+      :width="240"
       :collapsed="ui.collapsed"
       show-trigger
+      :native-scrollbar="false"
       @collapse="ui.collapsed = true"
       @expand="ui.collapsed = false"
     >
-      <div class="brand">
-        <div class="brand-logo">P</div>
-        <div v-if="!ui.collapsed" class="brand-text">
-          <div class="brand-title">PikPak Edge</div>
-          <div class="pe-muted">边缘站点平台</div>
+      <div class="sider-inner">
+        <div class="brand">
+          <n-icon :size="26" color="#18a058"><cloud-outline /></n-icon>
+          <n-text v-if="!ui.collapsed" strong class="brand-name">PikPak Edge</n-text>
+        </div>
+
+        <n-menu
+          :value="activeKey"
+          :options="menuOptions"
+          :collapsed="ui.collapsed"
+          :collapsed-width="64"
+          :collapsed-icon-size="20"
+          @update:value="onMenu"
+        />
+
+        <div v-if="!ui.collapsed" class="quota">
+          <n-text depth="3" style="font-size: 12px">存储空间</n-text>
+          <n-progress
+            type="line"
+            :percentage="quotaPercent"
+            :height="6"
+            :border-radius="3"
+            :show-indicator="false"
+          />
+          <n-text depth="3" style="font-size: 12px">{{ quotaText }}</n-text>
         </div>
       </div>
-      <n-menu
-        :value="activeKey"
-        :options="menuOptions"
-        :collapsed="ui.collapsed"
-        :collapsed-width="64"
-        :collapsed-icon-size="20"
-        @update:value="onMenu"
-      />
     </n-layout-sider>
 
     <n-layout>
       <n-layout-header bordered class="header">
-        <div class="pe-row pe-grow">
-          <span class="header-title">{{ route.meta.title || 'PikPak Edge' }}</span>
-          <n-tag v-if="session.isVip" type="warning" size="small" round>
-            VIP{{ session.vip?.expire ? ' · ' + session.vip.expire.slice(0, 10) : '' }}
-          </n-tag>
-        </div>
-        <div class="pe-row">
+        <n-text strong style="font-size: 16px">{{ route.meta.title }}</n-text>
+        <n-flex align="center" :size="8">
+          <n-tag v-if="session.isVip" type="warning" size="small" :bordered="false">VIP</n-tag>
           <n-tooltip trigger="hover">
             <template #trigger>
-              <div class="quota">
-                <div class="quota-bar"><i :style="{ width: quotaPercent + '%' }" /></div>
-                <span class="pe-muted">{{ quotaText }}</span>
-              </div>
-            </template>
-            已用 {{ quotaText }}（{{ quotaPercent }}%）
-          </n-tooltip>
-
-          <n-tooltip trigger="hover">
-            <template #trigger>
-              <n-button quaternary circle @click="ui.toggleTheme()">
+              <n-button quaternary circle aria-label="切换主题" @click="ui.toggleTheme()">
                 <template #icon>
                   <n-icon><component :is="ui.isDark ? SunnyOutline : MoonOutline" /></n-icon>
                 </template>
               </n-button>
             </template>
-            {{ ui.isDark ? '切换到浅色' : '切换到深色' }}
+            {{ ui.isDark ? '切换到浅色模式' : '切换到深色模式' }}
           </n-tooltip>
-
           <n-dropdown :options="userMenu" trigger="click" @select="onUserMenu">
-            <div class="user">
-              <n-avatar round size="small" :src="session.avatar || undefined">
-                {{ session.displayName.slice(0, 1).toUpperCase() }}
-              </n-avatar>
-              <span v-if="!ui.collapsed" class="user-name pe-ellipsis">{{ session.displayName }}</span>
-            </div>
+            <n-button quaternary>
+              <template #icon>
+                <n-avatar round :size="22" :src="session.avatar || undefined">
+                  {{ session.displayName.slice(0, 1).toUpperCase() }}
+                </n-avatar>
+              </template>
+              {{ session.displayName }}
+            </n-button>
           </n-dropdown>
-
-          <n-button quaternary circle title="退出登录" @click="onUserMenu('logout')">
-            <template #icon><n-icon><LogOutOutline /></n-icon></template>
-          </n-button>
-        </div>
+        </n-flex>
       </n-layout-header>
 
       <n-layout-content class="content">
@@ -178,93 +181,43 @@ onBeforeUnmount(offAuthExpired);
 </template>
 
 <style scoped lang="scss">
+.sider-inner {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
 .brand {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 16px 16px 12px;
-}
-
-$primary: #18a058;
-$primary-hover: #36ad6a;
-
-.brand-logo {
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
-  background: linear-gradient(135deg, $primary, $primary-hover);
-  color: #fff;
-  font-weight: 700;
-  font-size: 18px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  height: 56px;
+  padding: 0 20px;
   flex: none;
 }
 
-.brand-title {
-  font-weight: 600;
+.brand-name {
   font-size: 15px;
-  line-height: 1.2;
-}
-
-.header {
-  height: 60px;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 0 16px;
-}
-
-.header-title {
-  font-weight: 600;
-  font-size: 16px;
 }
 
 .quota {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  min-width: 132px;
+  gap: 6px;
+  margin-top: auto;
+  padding: 14px 20px 18px;
+  border-top: 1px solid var(--n-border-color);
 }
 
-.quota-bar {
-  height: 6px;
-  border-radius: 999px;
-  background: rgba(128, 128, 128, 0.2);
-  overflow: hidden;
-}
-
-.quota-bar i {
-  display: block;
-  height: 100%;
-  border-radius: 999px;
-  background: linear-gradient(90deg, #18a058, #36ad6a);
-  transition: width 0.3s ease;
-}
-
-.user {
+.header {
   display: flex;
   align-items: center;
-  gap: 8px;
-  cursor: pointer;
-  padding: 4px 8px;
-  border-radius: 10px;
-}
-
-.user:hover {
-  background: rgba(128, 128, 128, 0.12);
-}
-
-.user-name {
-  max-width: 140px;
-  font-size: 13px;
+  justify-content: space-between;
+  height: 56px;
+  padding: 0 20px;
 }
 
 .content {
-  height: calc(100vh - 60px);
   padding: 16px;
-  overflow: hidden;
-  box-sizing: border-box;
 }
 </style>

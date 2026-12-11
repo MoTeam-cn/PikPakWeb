@@ -1,5 +1,15 @@
 <script setup lang="ts">
-import { NButton, NCheckbox, NIcon, NTag } from 'naive-ui';
+import { computed, h, ref, type Component } from 'vue';
+import {
+  NButton,
+  NDataTable,
+  NDropdown,
+  NEmpty,
+  NIcon,
+  NTag,
+  type DataTableColumns,
+  type DropdownOption,
+} from 'naive-ui';
 import {
   ArchiveOutline,
   DocumentOutline,
@@ -7,35 +17,35 @@ import {
   FolderOutline,
   ImageOutline,
   MusicalNotesOutline,
-  PlayOutline,
   VideocamOutline,
 } from '@vicons/ionicons5';
 import type { PikPakFile } from '@/api/types';
-import { KIND_LABELS, fileKindOf, formatBytes, formatDate, isFolder, type FileKind } from '@/utils/format';
-import { thumbUrl } from '@/utils/links';
-import { useUiStore } from '@/stores/ui';
+import { fileKindOf, formatBytes, formatDate, isFolder, type FileKind } from '@/utils/format';
 
-/**
- * 文件表格 / 网格（纯展示）。
- * 交互约定：单击文件夹进入、单击文件选中、双击文件预览 —— 事件全部向上冒泡，
- * 视图层只管响应，不掺和渲染细节。
- */
-const props = defineProps<{ files: PikPakFile[]; selected: string[] }>();
+type Mode = 'files' | 'trash';
+type ActionKey = 'copy' | 'move' | 'trash' | 'restore' | 'delete';
+
+const props = withDefaults(
+  defineProps<{
+    files: PikPakFile[];
+    selected: string[];
+    loading?: boolean;
+    mode?: Mode;
+    emptyText?: string;
+  }>(),
+  { loading: false, mode: 'files' },
+);
+
 const emit = defineEmits<{
-  (e: 'activate', file: PikPakFile): void;
-  (e: 'click-row', file: PikPakFile, ctx: MouseEvent): void;
-  (e: 'dblclick-row', file: PikPakFile): void;
-  (e: 'context', file: PikPakFile, ctx: MouseEvent): void;
+  (e: 'update:selected', ids: string[]): void;
+  (e: 'open', file: PikPakFile): void;
   (e: 'preview', file: PikPakFile): void;
   (e: 'download', file: PikPakFile): void;
-  (e: 'toggle', id: string): void;
-  (e: 'toggle-all'): void;
-  (e: 'enter', folder: PikPakFile): void;
+  (e: 'rename', file: PikPakFile): void;
+  (e: 'action', key: ActionKey, ids: string[]): void;
 }>();
 
-const ui = useUiStore();
-
-const ICONS: Record<FileKind, unknown> = {
+const ICONS: Record<FileKind, Component> = {
   folder: FolderOutline,
   video: VideocamOutline,
   audio: MusicalNotesOutline,
@@ -45,109 +55,224 @@ const ICONS: Record<FileKind, unknown> = {
   other: DocumentOutline,
 };
 
-const iconOf = (file: PikPakFile) => ICONS[fileKindOf(file)];
-const isSelected = (id: string) => props.selected.includes(id);
+const iconOf = (file: PikPakFile): Component => ICONS[fileKindOf(file)];
+const iconColor = (file: PikPakFile): string => (isFolder(file) ? '#e8a33d' : '#18a058');
+const idsFor = (file: PikPakFile): string[] =>
+  props.selected.includes(file.id) ? props.selected.slice() : [file.id];
 
-function onClickRow(file: PikPakFile, ctx: MouseEvent) {
-  if (isFolder(file)) emit('enter', file);
-  else if (ctx.ctrlKey || ctx.metaKey) emit('toggle', file.id);
-  else emit('click-row', file, ctx);
+function toggle(file: PikPakFile) {
+  emit(
+    'update:selected',
+    props.selected.includes(file.id)
+      ? props.selected.filter((id) => id !== file.id)
+      : props.selected.concat(file.id),
+  );
 }
 
-function onContext(ctx: MouseEvent, file: PikPakFile) {
-  ctx.preventDefault();
-  emit('context', file, ctx);
+function isFromControl(event: MouseEvent): boolean {
+  const el = event.target as HTMLElement | null;
+  return !!el?.closest('button, a, input, textarea, .n-checkbox, .n-dropdown');
+}
+
+function onRowClick(file: PikPakFile, event: MouseEvent) {
+  if (isFromControl(event)) return;
+  if (props.mode === 'trash') {
+    toggle(file);
+    return;
+  }
+  if (isFolder(file)) {
+    emit('open', file);
+    return;
+  }
+  if (event.ctrlKey || event.metaKey) toggle(file);
+  else emit('update:selected', [file.id]);
+}
+
+function moreOptions(file: PikPakFile): DropdownOption[] {
+  if (isFolder(file)) {
+    return [
+      { label: '重命名', key: 'rename' },
+      { label: '复制到…', key: 'copy' },
+      { label: '移动到…', key: 'move' },
+      { type: 'divider', key: 'd1' },
+      { label: '移入回收站', key: 'trash' },
+    ];
+  }
+  return [
+    { label: '下载', key: 'download' },
+    { type: 'divider', key: 'd1' },
+    { label: '重命名', key: 'rename' },
+    { label: '复制到…', key: 'copy' },
+    { label: '移动到…', key: 'move' },
+    { type: 'divider', key: 'd2' },
+    { label: '移入回收站', key: 'trash' },
+  ];
+}
+
+function onMore(key: string, file: PikPakFile) {
+  if (key === 'download') emit('download', file);
+  else if (key === 'rename') emit('rename', file);
+  else emit('action', key as ActionKey, idsFor(file));
+}
+
+const columns = computed<DataTableColumns<PikPakFile>>(() => [
+  { type: 'selection', width: 40 },
+  {
+    title: '名称',
+    key: 'name',
+    minWidth: 260,
+    render: (file) =>
+      h('div', { style: 'display: flex; align-items: center; gap: 8px; min-width: 0' }, [
+        h(NIcon, { size: 18, color: iconColor(file) }, { default: () => h(iconOf(file)) }),
+        h(
+          'span',
+          {
+            title: file.name,
+            style: 'overflow: hidden; text-overflow: ellipsis; white-space: nowrap',
+          },
+          file.name,
+        ),
+        file.phase && file.phase !== 'PHASE_TYPE_COMPLETE'
+          ? h(NTag, { size: 'small', type: 'warning', bordered: false }, {
+              default: () => String(file.phase || '').replace('PHASE_TYPE_', ''),
+            })
+          : null,
+      ]),
+  },
+  {
+    title: '大小',
+    key: 'size',
+    width: 110,
+    align: 'right',
+    render: (file) => (isFolder(file) ? '—' : formatBytes(file.size)),
+  },
+  {
+    title: props.mode === 'trash' ? '删除时间' : '修改时间',
+    key: 'modified_time',
+    width: 180,
+    render: (file) => formatDate(file.modified_time || file.created_time),
+  },
+  {
+    title: '操作',
+    key: 'actions',
+    width: 150,
+    align: 'right',
+    render: (file) => {
+      if (props.mode === 'trash') {
+        return h('div', { style: 'display: flex; justify-content: flex-end; gap: 8px' }, [
+          h(NButton, { text: true, type: 'primary', size: 'small', onClick: () => emit('action', 'restore', idsFor(file)) }, {
+            default: () => '恢复',
+          }),
+          h(NButton, { text: true, type: 'error', size: 'small', onClick: () => emit('action', 'delete', idsFor(file)) }, {
+            default: () => '彻底删除',
+          }),
+        ]);
+      }
+      return h('div', { style: 'display: flex; justify-content: flex-end; gap: 8px; align-items: center' }, [
+        isFolder(file)
+          ? h(NButton, { text: true, type: 'primary', size: 'small', onClick: () => emit('open', file) }, {
+              default: () => '打开',
+            })
+          : h(NButton, { text: true, size: 'small', onClick: () => emit('preview', file) }, {
+              default: () => '预览',
+            }),
+        h(
+          NDropdown,
+          { options: moreOptions(file), trigger: 'click', onSelect: (key: string) => onMore(key, file) },
+          { default: () => h(NButton, { text: true, size: 'small' }, { default: () => '更多' }) },
+        ),
+      ]);
+    },
+  },
+]);
+
+const ctxFile = ref<PikPakFile | null>(null);
+const showCtx = ref(false);
+const ctxX = ref(0);
+const ctxY = ref(0);
+
+function openCtx(file: PikPakFile, event: MouseEvent) {
+  event.preventDefault();
+  if (!props.selected.includes(file.id)) emit('update:selected', [file.id]);
+  ctxFile.value = file;
+  ctxX.value = event.clientX;
+  ctxY.value = event.clientY;
+  showCtx.value = true;
+}
+
+const ctxOptions = computed<DropdownOption[]>(() => {
+  const file = ctxFile.value;
+  if (!file) return [];
+  if (props.mode === 'trash') {
+    return [
+      { label: '恢复', key: 'restore' },
+      { label: '彻底删除', key: 'delete' },
+    ];
+  }
+  const folder = isFolder(file);
+  return [
+    folder ? { label: '打开', key: 'open' } : { label: '预览', key: 'preview' },
+    ...(folder ? [] : [{ label: '下载', key: 'download' }]),
+    { type: 'divider', key: 'd1' },
+    { label: '重命名', key: 'rename' },
+    { label: '复制到…', key: 'copy' },
+    { label: '移动到…', key: 'move' },
+    { type: 'divider', key: 'd2' },
+    { label: '移入回收站', key: 'trash' },
+  ] as DropdownOption[];
+});
+
+function onCtxSelect(key: string) {
+  const file = ctxFile.value;
+  showCtx.value = false;
+  if (!file) return;
+  if (key === 'open') emit('open', file);
+  else if (key === 'preview') emit('preview', file);
+  else if (key === 'download') emit('download', file);
+  else if (key === 'rename') emit('rename', file);
+  else emit('action', key as ActionKey, idsFor(file));
+}
+
+function rowProps(file: PikPakFile) {
+  return {
+    style: 'cursor: pointer',
+    onClick: (event: MouseEvent) => onRowClick(file, event),
+    onDblclick: (event: MouseEvent) => {
+      if (!isFromControl(event)) emit('open', file);
+    },
+    onContextmenu: (event: MouseEvent) => openCtx(file, event),
+  };
 }
 </script>
 
 <template>
-  <!-- 列表视图 -->
-  <div v-if="ui.view === 'list'" class="table">
-    <div class="thead">
-      <span class="c-check">
-        <n-checkbox
-          :checked="files.length > 0 && selected.length === files.length"
-          :indeterminate="selected.length > 0 && selected.length !== files.length"
-          @update:checked="emit('toggle-all')"
-        />
-      </span>
-      <span class="c-name">名称</span>
-      <span class="c-size">大小</span>
-      <span class="c-time">修改时间</span>
-      <span class="c-act">操作</span>
-    </div>
-    <div
-      v-for="file in files"
-      :key="file.id"
-      class="trow"
-      :class="{ 'is-selected': isSelected(file.id), 'is-folder': isFolder(file) }"
-      @click="onClickRow(file, $event)"
-      @dblclick="emit('dblclick-row', file)"
-      @contextmenu="onContext($event, file)"
+  <div class="file-table">
+    <n-data-table
+      size="small"
+      :columns="columns"
+      :data="props.files"
+      :loading="props.loading"
+      :row-key="(file: PikPakFile) => file.id"
+      :checked-row-keys="props.selected"
+      :row-props="rowProps"
+      :pagination="false"
+      :scroll-x="800"
+      @update:checked-row-keys="(keys: Array<string | number>) => emit('update:selected', keys.map(String))"
     >
-      <span class="c-check" @click.stop>
-        <n-checkbox :checked="isSelected(file.id)" @update:checked="emit('toggle', file.id)" />
-      </span>
-      <span class="c-name">
-        <n-icon size="20" class="row-icon" :color="isFolder(file) ? '#e8a33d' : '#18a058'">
-          <component :is="iconOf(file)" />
-        </n-icon>
-        <img v-if="thumbUrl(file)" :src="thumbUrl(file)" class="thumb" alt="" loading="lazy" />
-        <span class="pe-ellipsis name-text" :title="file.name">{{ file.name }}</span>
-        <n-tag v-if="file.phase && file.phase !== 'PHASE_TYPE_COMPLETE'" size="tiny" type="warning" :bordered="false">
-          {{ file.phase.replace('PHASE_TYPE_', '') }}
-        </n-tag>
-      </span>
-      <span class="c-size pe-mono">{{ isFolder(file) ? '—' : formatBytes(file.size) }}</span>
-      <span class="c-time pe-muted">{{ formatDate(file.modified_time || file.created_time) }}</span>
-      <span class="c-act" @click.stop>
-        <span class="row-actions">
-          <n-button v-if="isFolder(file)" quaternary size="tiny" @click="emit('enter', file)">进入</n-button>
-          <template v-else>
-            <n-button quaternary size="tiny" @click="emit('preview', file)">预览</n-button>
-            <n-button quaternary size="tiny" @click="emit('download', file)">下载</n-button>
-          </template>
-          <n-button quaternary size="tiny" @click="onContext($event, file)">更多</n-button>
-        </span>
-        <span class="pe-muted kind">{{ KIND_LABELS[fileKindOf(file)] }}</span>
-      </span>
-    </div>
-  </div>
+      <template #empty>
+        <n-empty :description="props.emptyText || '没有数据'" style="padding: 32px 0" />
+      </template>
+    </n-data-table>
 
-  <!-- 网格视图 -->
-  <div v-else class="grid-wrap">
-    <div class="pe-grid">
-      <div
-        v-for="file in files"
-        :key="file.id"
-        class="pe-card-tile"
-        :class="{ 'is-active': isSelected(file.id) }"
-        @click="onClickRow(file, $event)"
-        @dblclick="emit('dblclick-row', file)"
-        @contextmenu="onContext($event, file)"
-      >
-        <div class="tile-preview">
-          <img v-if="thumbUrl(file)" :src="thumbUrl(file)" alt="" loading="lazy" />
-          <n-icon v-else size="34" :color="isFolder(file) ? '#e8a33d' : '#18a058'">
-            <component :is="iconOf(file)" />
-          </n-icon>
-          <n-checkbox
-            class="tile-check"
-            :checked="isSelected(file.id)"
-            @click.stop
-            @update:checked="emit('toggle', file.id)"
-          />
-          <n-button v-if="!isFolder(file)" class="tile-play" size="tiny" circle type="primary" @click.stop="emit('preview', file)">
-            <template #icon><n-icon><play-outline /></n-icon></template>
-          </n-button>
-        </div>
-        <div class="tile-name pe-ellipsis" :title="file.name">{{ file.name }}</div>
-        <div class="pe-muted">{{ isFolder(file) ? '文件夹' : formatBytes(file.size) }}</div>
-      </div>
-    </div>
+    <n-dropdown
+      trigger="manual"
+      placement="bottom-start"
+      :show="showCtx"
+      :x="ctxX"
+      :y="ctxY"
+      :options="ctxOptions"
+      @select="onCtxSelect"
+      @clickoutside="showCtx = false"
+    />
   </div>
 </template>
-
-<style scoped lang="scss">
-@use '@/styles/views/file-table';
-</style>

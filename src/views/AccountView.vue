@@ -3,16 +3,23 @@ import { computed, onMounted, ref } from 'vue';
 import {
   NAvatar,
   NButton,
+  NCard,
+  NDescriptions,
+  NDescriptionsItem,
+  NFlex,
   NForm,
   NFormItem,
+  NGi,
+  NGrid,
   NIcon,
   NInput,
   NProgress,
   NSkeleton,
   NTag,
+  NText,
   useMessage,
 } from 'naive-ui';
-import { GiftOutline, KeyOutline, RefreshOutline } from '@vicons/ionicons5';
+import { RefreshOutline } from '@vicons/ionicons5';
 import { api } from '@/api/client';
 import { useSessionStore } from '@/stores/session';
 import { formatBytes, formatDate } from '@/utils/format';
@@ -24,6 +31,7 @@ const code = ref('');
 const activating = ref(false);
 const refreshing = ref(false);
 const inviteLoading = ref(false);
+const inviteLoaded = ref(false);
 
 const quotaPercent = computed(() => {
   const quota = session.quota;
@@ -87,6 +95,7 @@ async function loadInvite() {
   inviteLoading.value = true;
   try {
     await session.loadInvite();
+    inviteLoaded.value = true;
   } catch (err) {
     message.error(err instanceof Error ? err.message : '邀请信息读取失败');
   } finally {
@@ -100,105 +109,95 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="page">
-    <div class="card pe-panel profile">
-      <div class="pe-row">
-        <n-avatar round :size="56" :src="session.avatar || undefined">
-          {{ session.displayName.slice(0, 1).toUpperCase() }}
-        </n-avatar>
-        <div class="pe-grow">
-          <div class="name">{{ session.displayName }}</div>
-          <div class="pe-muted">{{ session.user?.email || session.user?.sub || 'PikPak 账号' }}</div>
-        </div>
-        <n-tag :type="session.isVip ? 'warning' : 'default'" :bordered="false" round>{{ vipLabel }}</n-tag>
-        <n-button quaternary circle :loading="refreshing" @click="refresh">
-          <template #icon><n-icon><refresh-outline /></n-icon></template>
-        </n-button>
-      </div>
-    </div>
+  <n-grid cols="1 m:2" responsive="screen" :x-gap="16" :y-gap="16">
+    <n-gi>
+      <n-card size="small" title="账号信息">
+        <template #header-extra>
+          <n-button quaternary circle size="small" :loading="refreshing" @click="refresh">
+            <template #icon><n-icon><refresh-outline /></n-icon></template>
+          </n-button>
+        </template>
+        <n-flex align="center" :size="12">
+          <n-avatar round :size="48" :src="session.avatar || undefined">
+            {{ session.displayName.slice(0, 1).toUpperCase() }}
+          </n-avatar>
+          <div style="min-width: 0">
+            <n-text strong style="font-size: 15px">{{ session.displayName }}</n-text>
+            <n-text depth="3" style="display: block; font-size: 12px">
+              {{ session.user?.email || session.user?.sub || 'PikPak 账号' }}
+            </n-text>
+          </div>
+          <n-tag :type="session.isVip ? 'warning' : 'default'" :bordered="false" size="small">{{ vipLabel }}</n-tag>
+        </n-flex>
+      </n-card>
+    </n-gi>
 
-    <div class="grid">
-      <div class="card pe-panel">
-        <div class="card-title">存储空间</div>
+    <n-gi>
+      <n-card size="small" title="存储空间">
         <template v-if="session.quota">
-          <n-progress
-            type="line"
-            :percentage="quotaPercent"
-            :height="10"
-            :border-radius="6"
-            indicator-placement="outside"
-          />
-          <div class="kv">
-            <span>已使用</span><strong>{{ formatBytes(session.quota.usage) }}</strong>
-          </div>
-          <div class="kv">
-            <span>总容量</span><strong>{{ formatBytes(session.quota.limit) }}</strong>
-          </div>
-          <div class="kv">
-            <span>剩余</span><strong>{{ formatBytes(session.quota.free) }}</strong>
-          </div>
-          <div v-if="session.quota.usage_in_trash" class="kv">
-            <span>回收站占用</span><strong>{{ formatBytes(session.quota.usage_in_trash) }}</strong>
-          </div>
+          <n-progress type="line" :percentage="quotaPercent" :height="8" :border-radius="4" :show-indicator="false" />
+          <n-descriptions :column="2" size="small" label-placement="left" style="margin-top: 12px">
+            <n-descriptions-item label="已使用">{{ formatBytes(session.quota.usage) }}</n-descriptions-item>
+            <n-descriptions-item label="总容量">{{ formatBytes(session.quota.limit) }}</n-descriptions-item>
+            <n-descriptions-item label="剩余">{{ formatBytes(session.quota.free) }}</n-descriptions-item>
+            <n-descriptions-item label="回收站占用">{{ formatBytes(session.quota.usage_in_trash) }}</n-descriptions-item>
+          </n-descriptions>
         </template>
         <n-skeleton v-else text :repeat="3" />
-      </div>
+      </n-card>
+    </n-gi>
 
-      <div class="card pe-panel">
-        <div class="card-title">会员状态</div>
+    <n-gi>
+      <n-card size="small" title="会员">
         <template v-if="session.vip">
-          <div class="kv"><span>类型</span><strong>{{ vipLabel }}</strong></div>
-          <div class="kv">
-            <span>到期时间</span>
-            <strong>{{ session.vip.expire ? formatDate(session.vip.expire) : '—' }}</strong>
-          </div>
+          <n-descriptions :column="1" size="small" label-placement="left">
+            <n-descriptions-item label="类型">{{ vipLabel }}</n-descriptions-item>
+            <n-descriptions-item label="到期时间">
+              {{ session.vip.expire ? formatDate(session.vip.expire) : '—' }}
+            </n-descriptions-item>
+          </n-descriptions>
         </template>
         <n-skeleton v-else text :repeat="2" />
         <n-form label-placement="top" style="margin-top: 12px" @submit.prevent="activate">
-          <n-form-item label="兑换会员码">
-            <n-input v-model:value="code" placeholder="输入会员兑换码" @keyup.enter="activate">
-              <template #prefix><n-icon><key-outline /></n-icon></template>
-            </n-input>
+          <n-form-item label="兑换会员码" :show-feedback="false">
+            <n-input v-model:value="code" placeholder="输入会员兑换码" @keyup.enter="activate" />
           </n-form-item>
           <n-button type="primary" secondary block :loading="activating" @click="activate">立即兑换</n-button>
         </n-form>
-      </div>
+      </n-card>
+    </n-gi>
 
-      <div class="card pe-panel">
-        <div class="card-title">
-          邀请奖励
-          <n-button size="tiny" quaternary :loading="inviteLoading" @click="loadInvite">读取</n-button>
-        </div>
-        <template v-if="inviteRows.length">
-          <div v-for="row in inviteRows" :key="row.label" class="kv">
-            <span>{{ row.label }}</span><strong>{{ row.value }}</strong>
-          </div>
+    <n-gi>
+      <n-card size="small" title="邀请奖励">
+        <template #header-extra>
+          <n-button size="small" quaternary :loading="inviteLoading" @click="loadInvite">读取</n-button>
         </template>
-        <div v-else class="pe-muted">
-          <n-icon size="16" style="vertical-align: -3px"><gift-outline /></n-icon>
-          点「读取」从 PikPak 拉取当前账号的邀请活动数据。
-        </div>
-      </div>
+        <n-descriptions v-if="inviteRows.length" :column="1" size="small" label-placement="left">
+          <n-descriptions-item v-for="row in inviteRows" :key="row.label" :label="row.label">
+            {{ row.value }}
+          </n-descriptions-item>
+        </n-descriptions>
+        <n-text v-else depth="3" style="font-size: 12px">
+          {{ inviteLoaded ? '当前账号没有可读取的邀请数据' : '点击「读取」从 PikPak 拉取邀请活动数据' }}
+        </n-text>
+      </n-card>
+    </n-gi>
 
-      <div class="card pe-panel">
-        <div class="card-title">会话</div>
-        <div class="kv"><span>登录方式</span><strong>邮箱 / 密码</strong></div>
-        <div class="kv">
-          <span>令牌到期</span>
-          <strong>{{ session.session ? formatDate(new Date(session.session.expires_at).toISOString()) : '—' }}</strong>
-        </div>
-        <div class="kv">
-          <span>刷新令牌</span>
-          <strong>{{ session.session?.refresh_token ? '已持有（自动续期）' : '缺失' }}</strong>
-        </div>
-        <p class="pe-muted" style="margin-top: 10px; line-height: 1.6">
-          令牌只保存在本机 localStorage，边缘函数不做持久化；刷新时由边缘侧携带客户端凭据换取新令牌。
-        </p>
-      </div>
-    </div>
-  </div>
+    <n-gi>
+      <n-card size="small" title="会话">
+        <n-descriptions :column="1" size="small" label-placement="left">
+          <n-descriptions-item label="登录方式">邮箱 / 密码</n-descriptions-item>
+          <n-descriptions-item label="令牌到期">
+            {{ session.session ? formatDate(new Date(session.session.expires_at).toISOString()) : '—' }}
+          </n-descriptions-item>
+          <n-descriptions-item label="刷新令牌">
+            {{ session.session?.refresh_token ? '已持有，自动续期' : '缺失' }}
+          </n-descriptions-item>
+        </n-descriptions>
+        <n-text depth="3" style="display: block; margin-top: 8px; font-size: 12px">
+          令牌只保存在本机 localStorage，边缘函数不落库。
+        </n-text>
+      </n-card>
+    </n-gi>
+  </n-grid>
 </template>
-
-<style scoped lang="scss">
-@use "@/styles/views/account";
-</style>

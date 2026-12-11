@@ -2,19 +2,17 @@ import { defineStore } from 'pinia';
 import { computed, ref, watch } from 'vue';
 
 export type ThemeMode = 'light' | 'dark' | 'system';
-type ViewStyle = 'list' | 'grid';
 
 const PREFS_KEY = 'pikpak-edge.prefs.v1';
 
 interface Prefs {
   theme: ThemeMode;
   collapsed: boolean;
-  view: ViewStyle;
   proxyDownload: boolean;
 }
 
 function readPrefs(): Prefs {
-  const fallback: Prefs = { theme: 'system', collapsed: false, view: 'list', proxyDownload: true };
+  const fallback: Prefs = { theme: 'system', collapsed: false, proxyDownload: true };
   try {
     const raw = localStorage.getItem(PREFS_KEY);
     if (!raw) return fallback;
@@ -28,7 +26,6 @@ export const useUiStore = defineStore('ui', () => {
   const prefs = readPrefs();
   const theme = ref<ThemeMode>(prefs.theme);
   const collapsed = ref(prefs.collapsed);
-  const view = ref<ViewStyle>(prefs.view);
   const proxyDownload = ref(prefs.proxyDownload);
   const systemDark = ref(false);
 
@@ -43,12 +40,11 @@ export const useUiStore = defineStore('ui', () => {
   const isDark = computed(() => (theme.value === 'system' ? systemDark.value : theme.value === 'dark'));
 
   watch(
-    [theme, collapsed, view, proxyDownload],
+    [theme, collapsed, proxyDownload],
     () => {
       const payload: Prefs = {
         theme: theme.value,
         collapsed: collapsed.value,
-        view: view.value,
         proxyDownload: proxyDownload.value,
       };
       try {
@@ -72,5 +68,5 @@ export const useUiStore = defineStore('ui', () => {
     theme.value = isDark.value ? 'light' : 'dark';
   }
 
-  return { theme, collapsed, view, proxyDownload, isDark, systemDark, toggleTheme };
+  return { theme, collapsed, proxyDownload, isDark, systemDark, toggleTheme };
 });

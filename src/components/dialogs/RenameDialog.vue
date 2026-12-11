@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue';
-import { NButton, NForm, NFormItem, NInput, NModal } from 'naive-ui';
+import { NButton, NFlex, NForm, NFormItem, NInput, NModal } from 'naive-ui';
 
 const props = defineProps<{ show: boolean; initial: string; loading?: boolean }>();
 const emit = defineEmits<{
@@ -41,10 +41,10 @@ function submit() {
       </n-form-item>
     </n-form>
     <template #footer>
-      <div class="pe-row" style="justify-content: flex-end">
+      <n-flex justify="end" :size="8">
         <n-button :disabled="props.loading" @click="emit('update:show', false)">取消</n-button>
         <n-button type="primary" :loading="props.loading" @click="submit">保存</n-button>
-      </div>
+      </n-flex>
     </template>
   </n-modal>
 </template>

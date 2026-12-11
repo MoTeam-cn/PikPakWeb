@@ -1,6 +1,19 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { NButton, NEmpty, NIcon, NModal, NSpin } from 'naive-ui';
+import {
+  NBreadcrumb,
+  NBreadcrumbItem,
+  NButton,
+  NEmpty,
+  NFlex,
+  NIcon,
+  NList,
+  NListItem,
+  NModal,
+  NScrollbar,
+  NSpin,
+  NText,
+} from 'naive-ui';
 import { ChevronForwardOutline, FolderOutline } from '@vicons/ionicons5';
 import { api } from '@/api/client';
 import type { PikPakFile } from '@/api/types';
@@ -62,68 +75,40 @@ async function goto(index: number) {
     style="width: 560px"
     @update:show="emit('update:show', $event)"
   >
-    <div class="crumbs">
-      <template v-for="(crumb, index) in stack" :key="crumb.id || 'root'">
-        <n-button text type="primary" size="small" @click="goto(index)">{{ crumb.name }}</n-button>
-        <n-icon v-if="index < stack.length - 1" size="14"><chevron-forward-outline /></n-icon>
-      </template>
-    </div>
+    <n-flex vertical :size="12">
+      <n-breadcrumb>
+        <n-breadcrumb-item v-for="(crumb, index) in stack" :key="crumb.id || 'root'">
+          <n-button v-if="index < stack.length - 1" text type="primary" size="small" @click="goto(index)">
+            {{ crumb.name }}
+          </n-button>
+          <n-text v-else>{{ crumb.name }}</n-text>
+        </n-breadcrumb-item>
+      </n-breadcrumb>
 
-    <div class="picker-list">
       <n-spin v-if="busy" size="small" style="display: block; margin: 24px auto" />
       <n-empty v-else-if="!folders.length" description="该目录下没有子文件夹" style="margin: 24px 0" />
-      <div v-for="folder in folders" v-else :key="folder.id" class="picker-row" @click="enter(folder)">
-        <n-icon size="18" color="#18a058"><folder-outline /></n-icon>
-        <span class="pe-ellipsis">{{ folder.name }}</span>
-        <n-icon size="14" class="chev"><chevron-forward-outline /></n-icon>
-      </div>
-      <p v-if="error" class="pe-muted">{{ error }}</p>
-    </div>
+      <n-scrollbar v-else style="max-height: 320px">
+        <n-list hoverable>
+          <n-list-item v-for="folder in folders" :key="folder.id" style="cursor: pointer" @click="enter(folder)">
+            <n-flex align="center" :size="8">
+              <n-icon size="18" color="#e8a33d"><folder-outline /></n-icon>
+              <n-text style="flex: 1; min-width: 0">{{ folder.name }}</n-text>
+              <n-icon size="14" style="opacity: 0.4"><chevron-forward-outline /></n-icon>
+            </n-flex>
+          </n-list-item>
+        </n-list>
+      </n-scrollbar>
+
+      <n-text v-if="error" type="error">{{ error }}</n-text>
+    </n-flex>
 
     <template #footer>
-      <div class="pe-row" style="justify-content: flex-end">
+      <n-flex justify="end" :size="8">
         <n-button @click="emit('update:show', false)">取消</n-button>
         <n-button type="primary" :loading="props.loading" @click="emit('pick', current.id, current.name)">
           选中「{{ current.name }}」
         </n-button>
-      </div>
+      </n-flex>
     </template>
   </n-modal>
 </template>
-
-<style scoped lang="scss">
-.crumbs {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex-wrap: wrap;
-  margin-bottom: 12px;
-}
-
-.picker-list {
-  max-height: 320px;
-  overflow: auto;
-  border: 1px solid var(--pe-border);
-  border-radius: 10px;
-  padding: 6px;
-}
-
-.picker-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 9px 10px;
-  border-radius: 8px;
-  cursor: pointer;
-  font-size: 13px;
-}
-
-.picker-row:hover {
-  background: rgba(128, 128, 128, 0.12);
-}
-
-.picker-row .chev {
-  margin-left: auto;
-  opacity: 0.4;
-}
-</style>

@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import { NButton, NCheckbox, NEmpty, NIcon, NSpin, NTag, useDialog, useMessage } from 'naive-ui';
-import { FolderOutline, RefreshOutline, TrashOutline, RefreshCircleOutline, TrashBinOutline } from '@vicons/ionicons5';
+import { NButton, NCard, NFlex, NIcon, NSpace, NText, useDialog, useMessage } from 'naive-ui';
+import { RefreshOutline, RefreshCircleOutline, TrashOutline } from '@vicons/ionicons5';
 import { api } from '@/api/client';
 import type { PikPakFile } from '@/api/types';
-import { formatBytes, formatDate, isFolder } from '@/utils/format';
+import FileTable from '@/components/files/FileTable.vue';
 
 const message = useMessage();
 const dialog = useDialog();
@@ -15,15 +15,7 @@ const selected = ref<string[]>([]);
 const nextToken = ref('');
 const error = ref('');
 
-const allSelected = computed(() => items.value.length > 0 && selected.value.length === items.value.length);
-
-function toggle(id: string) {
-  selected.value = selected.value.includes(id) ? selected.value.filter((item) => item !== id) : selected.value.concat(id);
-}
-
-function toggleAll() {
-  selected.value = selected.value.length === items.value.length ? [] : items.value.map((item) => item.id);
-}
+const hasSelection = computed(() => selected.value.length > 0);
 
 async function load(pageToken = '') {
   loading.value = true;
@@ -41,12 +33,12 @@ async function load(pageToken = '') {
   }
 }
 
-async function restore() {
-  if (!selected.value.length) return;
+async function restore(ids: string[]) {
+  if (!ids.length) return;
   loading.value = true;
   try {
-    await api.batch({ operation: 'untrash', ids: selected.value });
-    message.success('已恢复 ' + selected.value.length + ' 个项目');
+    await api.batch({ operation: 'untrash', ids });
+    message.success('已恢复 ' + ids.length + ' 个项目');
     await load();
   } catch (err) {
     message.error(err instanceof Error ? err.message : '恢复失败');
@@ -55,30 +47,17 @@ async function restore() {
   }
 }
 
-async function restoreOne(id: string) {
-  loading.value = true;
-  try {
-    await api.batch({ operation: 'untrash', ids: [id] });
-    message.success('已恢复');
-    await load();
-  } catch (err) {
-    message.error(err instanceof Error ? err.message : '恢复失败');
-  } finally {
-    loading.value = false;
-  }
-}
-
-function confirmDelete(targets: string[], title: string, content: string) {
-  if (!targets.length) return;
+function confirmDelete(ids: string[], title: string, content: string) {
+  if (!ids.length) return;
   dialog.error({
     title,
     content,
-    positiveText: '确认删除',
+    positiveText: '彻底删除',
     negativeText: '取消',
     onPositiveClick: async () => {
       loading.value = true;
       try {
-        await api.batch({ operation: 'delete', ids: targets });
+        await api.batch({ operation: 'delete', ids });
         message.success('已彻底删除');
         await load();
       } catch (err) {
@@ -111,78 +90,58 @@ function confirmEmpty() {
   });
 }
 
+function onAction(key: 'copy' | 'move' | 'trash' | 'restore' | 'delete', ids: string[]) {
+  if (key === 'restore') void restore(ids);
+  else if (key === 'delete') {
+    confirmDelete(ids, '彻底删除', '将彻底删除选中的 ' + ids.length + ' 个项目，删除后无法恢复。');
+  }
+}
+
 onMounted(() => void load());
 </script>
 
 <template>
-  <div class="page pe-panel">
-    <div class="head">
-      <div class="pe-row pe-grow">
-        <strong>回收站</strong>
-        <n-tag size="small" :bordered="false">{{ items.length }} 项</n-tag>
-        <span class="pe-muted">回收站中的文件保留 30 天后自动清除</span>
-      </div>
-      <div class="pe-row">
-        <n-button quaternary circle :loading="loading" title="刷新" @click="load()">
+  <n-card size="small" :bordered="true">
+    <n-space vertical :size="12">
+      <n-flex align="center" justify="space-between">
+        <n-flex align="center" :size="8">
+          <n-button size="small" secondary :disabled="!hasSelection" @click="restore(selected)">
+            <template #icon><n-icon><refresh-circle-outline /></n-icon></template>
+            恢复所选
+          </n-button>
+          <n-button
+            size="small"
+            type="error"
+            secondary
+            :disabled="!hasSelection"
+            @click="confirmDelete(selected, '彻底删除', '将彻底删除选中的 ' + selected.length + ' 个项目，删除后无法恢复。')"
+          >
+            <template #icon><n-icon><trash-outline /></n-icon></template>
+            彻底删除
+          </n-button>
+          <n-button size="small" type="error" ghost :disabled="!items.length" @click="confirmEmpty">清空回收站</n-button>
+        </n-flex>
+        <n-button quaternary circle size="small" :loading="loading" @click="load()">
           <template #icon><n-icon><refresh-outline /></n-icon></template>
         </n-button>
-        <n-button size="small" secondary :disabled="!selected.length" @click="restore">
-          <template #icon><n-icon><refresh-circle-outline /></n-icon></template>
-          恢复所选
-        </n-button>
-        <n-button size="small" type="error" secondary :disabled="!selected.length" @click="confirmDelete(selected, '彻底删除', '将彻底删除选中的 ' + selected.length + ' 个项目，无法恢复。')">
-          <template #icon><n-icon><trash-outline /></n-icon></template>
-          彻底删除
-        </n-button>
-        <n-button size="small" type="error" ghost :disabled="!items.length" @click="confirmEmpty">
-          <template #icon><n-icon><trash-bin-outline /></n-icon></template>
-          清空回收站
-        </n-button>
-      </div>
-    </div>
+      </n-flex>
 
-    <n-spin :show="loading">
-      <n-empty v-if="error" :description="error" style="padding: 40px 0" />
-      <n-empty v-else-if="!items.length" description="回收站是空的" style="padding: 56px 0" />
-      <div v-else class="table">
-        <div class="thead">
-          <span class="cell-check">
-            <n-checkbox :checked="allSelected" :indeterminate="selected.length > 0 && !allSelected" @update:checked="toggleAll" />
-          </span>
-          <span class="cell-name">名称</span>
-          <span class="cell-size">大小</span>
-          <span class="cell-time">删除时间</span>
-          <span class="cell-act">操作</span>
-        </div>
-        <div
-          v-for="file in items"
-          :key="file.id"
-          class="trow"
-          :class="{ 'is-selected': selected.includes(file.id) }"
-          @click="toggle(file.id)"
-        >
-          <span class="cell-check" @click.stop>
-            <n-checkbox :checked="selected.includes(file.id)" @update:checked="toggle(file.id)" />
-          </span>
-          <span class="cell-name">
-            <n-icon size="18" :color="isFolder(file) ? '#e8a33d' : '#18a058'"><folder-outline /></n-icon>
-            <span class="pe-ellipsis">{{ file.name }}</span>
-          </span>
-          <span class="cell-size pe-mono">{{ isFolder(file) ? '—' : formatBytes(file.size) }}</span>
-          <span class="cell-time pe-muted">{{ formatDate(file.modified_time || file.created_time) }}</span>
-          <span class="cell-act" @click.stop>
-            <n-button quaternary size="tiny" @click="restoreOne(file.id)">恢复</n-button>
-            <n-button quaternary size="tiny" type="error" @click="confirmDelete([file.id], '彻底删除', '将彻底删除「' + file.name + '」，无法恢复。')">删除</n-button>
-          </span>
-        </div>
-      </div>
-      <div v-if="nextToken" class="load-more">
-        <n-button size="small" @click="load(nextToken)">加载更多</n-button>
-      </div>
-    </n-spin>
-  </div>
+      <n-text v-if="error" type="error">{{ error }}</n-text>
+
+      <file-table
+        mode="trash"
+        :files="items"
+        :selected="selected"
+        :loading="loading"
+        empty-text="回收站是空的"
+        @update:selected="selected = $event"
+        @action="onAction"
+      />
+
+      <n-flex align="center" justify="space-between">
+        <n-text depth="3">共 {{ items.length }} 项 · 回收站中的文件保留 30 天后自动清除</n-text>
+        <n-button v-if="nextToken" size="small" :loading="loading" @click="load(nextToken)">加载更多</n-button>
+      </n-flex>
+    </n-space>
+  </n-card>
 </template>
-
-<style scoped lang="scss">
-@use "@/styles/views/trash";
-</style>

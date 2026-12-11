@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue';
-import { NButton, NForm, NFormItem, NInput, NModal } from 'naive-ui';
+import { NButton, NFlex, NForm, NFormItem, NInput, NModal } from 'naive-ui';
 
 const props = defineProps<{ show: boolean; loading?: boolean }>();
 const emit = defineEmits<{
@@ -40,15 +40,19 @@ function submit() {
     @update:show="emit('update:show', $event)"
   >
     <n-form @submit.prevent="submit">
-      <n-form-item label="文件夹名称" :validation-status="invalid() ? 'error' : undefined" :feedback="invalid() ? '名称不能为空' : undefined">
+      <n-form-item
+        label="文件夹名称"
+        :validation-status="invalid() ? 'error' : undefined"
+        :feedback="invalid() ? '名称不能为空' : undefined"
+      >
         <n-input v-model:value="name" placeholder="例如：电影" maxlength="120" show-count autofocus @keyup.enter="submit" />
       </n-form-item>
     </n-form>
     <template #footer>
-      <div class="pe-row" style="justify-content: flex-end">
+      <n-flex justify="end" :size="8">
         <n-button :disabled="props.loading" @click="emit('update:show', false)">取消</n-button>
         <n-button type="primary" :loading="props.loading" @click="submit">创建</n-button>
-      </div>
+      </n-flex>
     </template>
   </n-modal>
 </template>
