@@ -21,14 +21,15 @@ export const useSessionStore = defineStore('session', () => {
   const avatar = computed(() => user.value?.picture || '');
   const isVip = computed(() => Boolean(vip.value && vip.value.status && vip.value.status !== 'NON_VIP'));
 
-  async function login(username: string, password: string) {
+  async function login(username: string, password: string, captchaToken?: string) {
     pending.value = true;
     try {
-      const result = await api.login(username, password);
+      const result = await api.login(username, password, captchaToken);
       setSession({
         access_token: result.access_token,
         refresh_token: result.refresh_token,
         expires_at: Date.now() + Math.max(60, result.expires_in || 7200) * 1000,
+        device_id: result.device_id,
         user: result.user,
       });
       await refreshAccount();
@@ -37,11 +38,17 @@ export const useSessionStore = defineStore('session', () => {
     }
   }
 
-  async function loginWithTokens(tokens: { access_token: string; refresh_token: string; expires_in?: number }) {
+  async function loginWithTokens(tokens: {
+    access_token: string;
+    refresh_token: string;
+    expires_in?: number;
+    device_id?: string;
+  }) {
     setSession({
       access_token: tokens.access_token,
       refresh_token: tokens.refresh_token,
       expires_at: Date.now() + Math.max(60, tokens.expires_in || 7200) * 1000,
+      device_id: tokens.device_id,
       user: null,
     });
     try {

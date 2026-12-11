@@ -89,6 +89,8 @@ export const ERROR_MESSAGES = {
   E_LIST_FAILED: '列表获取失败',
   E_DATA_READ_FAILED: '数据读取失败',
   E_FILE_NOT_FOUND: '文件不存在或无法导入',
+  E_REFRESH_REJECTED: '刷新令牌已失效（可能已被轮换、或来自其它客户端/设备），请重新登录',
+  E_CAPTCHA_REQUIRED: '上游要求完成人机校验，请在浏览器中通过校验后重试',
 };
 
 /** 统一业务异常 */
@@ -110,6 +112,21 @@ export class PikPakError extends Error {
     if (this.upstream) out.upstream = this.upstream;
     return out;
   }
+}
+
+/**
+ * 生成稳定的设备 ID（16 位小写十六进制）。
+ * PikPak 会把令牌与会话设备绑定，登录 / 刷新 / 后续调用必须带同一个 x-device-id，
+ * 否则刷新会拿到 invalid_grant: AccessProhibited（已实测）。
+ */
+export function newDeviceId() {
+  const bytes = new Uint8Array(8);
+  if (globalThis.crypto && globalThis.crypto.getRandomValues) {
+    globalThis.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 /** 从环境变量读配置；env 在 Cloudflare / EdgeOne 都是普通对象 */
@@ -221,6 +238,10 @@ function translateUpstream(json, httpStatus) {
   }
   if (errorCode === 8) {
     return { __error: new PikPakError('E_RATE_LIMITED', { status: STATUS.RATE_LIMITED, httpStatus: 429, upstream }) };
+  }
+  // 刷新令牌被拒：invalid_grant / 4126（AccessProhibited、invalidate refresh token 等）
+  if (error === 'invalid_grant' || errorCode === 4126) {
+    return { __error: new PikPakError('E_REFRESH_REJECTED', { status: STATUS.TOKEN_INVALID, httpStatus: 401, upstream }) };
   }
   if (errorCode === 4014) {
     return { __error: new PikPakError('E_VERIFY_CODE_WRONG', { status: STATUS.VERIFY_CODE_WRONG, httpStatus: 400, upstream }) };

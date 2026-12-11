@@ -13,7 +13,7 @@ import {
   NTabs,
   useMessage,
 } from 'naive-ui';
-import { api } from '@/api/client';
+import { ApiError, api } from '@/api/client';
 import { useSessionStore } from '@/stores/session';
 
 const router = useRouter();
@@ -26,6 +26,8 @@ const tab = ref<'login' | 'register'>('login');
 const loginForm = reactive({ username: '', password: '' });
 const loginLoading = ref(false);
 const loginError = ref('');
+const captchaUrl = ref('');
+const captchaToken = ref('');
 
 const step = ref(0);
 const reg = reactive({ email: '', code: '', password: '', verificationId: '', verificationToken: '' });
@@ -45,11 +47,14 @@ async function submitLogin() {
   loginLoading.value = true;
   loginError.value = '';
   try {
-    await session.login(loginForm.username.trim(), loginForm.password);
+    await session.login(loginForm.username.trim(), loginForm.password, captchaToken.value.trim() || undefined);
     message.success('登录成功');
     go();
   } catch (err) {
     loginError.value = err instanceof Error ? err.message : '登录失败';
+    if (err instanceof ApiError && err.code === 'E_CAPTCHA_REQUIRED' && typeof err.detail === 'string') {
+      captchaUrl.value = err.detail;
+    }
   } finally {
     loginLoading.value = false;
   }
@@ -143,7 +148,16 @@ async function submitSignup() {
               />
             </n-form-item>
             <n-alert v-if="loginError" type="error" :bordered="false" style="margin-bottom: 12px">
-              {{ loginError }}
+              <div>{{ loginError }}</div>
+              <div v-if="captchaUrl" style="margin-top: 8px">
+                <n-button tag="a" :href="captchaUrl" target="_blank" size="tiny" type="primary" secondary>
+                  打开人机校验页
+                </n-button>
+                <div class="pe-muted" style="margin-top: 6px">
+                  通过校验后把页面地址里的 captcha_token 参数填到下面再登录。
+                </div>
+                <n-input v-model:value="captchaToken" size="small" placeholder="captcha_token（可留空）" style="margin-top: 6px" />
+              </div>
             </n-alert>
             <n-button type="primary" block size="large" :loading="loginLoading" attr-type="submit">
               登录

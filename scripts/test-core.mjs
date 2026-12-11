@@ -48,9 +48,18 @@ const login = await rpc('auth.login', { username: 'edge-probe@example.com', pass
 const loginBody = await login.json();
 check(
   'auth.login 假账号 -> 上游错误被正确翻译',
-  loginBody.ok === false && ['E_UPSTREAM', 'E_CAPTCHA', 'E_BAD_CREDENTIALS', 'E_ACCOUNT_NOT_FOUND'].includes(loginBody.error.code),
+  loginBody.ok === false &&
+    ['E_UPSTREAM', 'E_CAPTCHA', 'E_CAPTCHA_REQUIRED', 'E_BAD_CREDENTIALS', 'E_ACCOUNT_NOT_FOUND'].includes(loginBody.error.code),
   loginBody,
 );
+if (loginBody.error.code === 'E_CAPTCHA_REQUIRED') {
+  check('E_CAPTCHA_REQUIRED 带出人工校验页地址', typeof loginBody.error.detail === 'string' && loginBody.error.detail.startsWith('https://'), loginBody.error);
+}
+
+// 设备 ID 必须被带回给前端，且刷新时原样复用
+const refreshDevice = await rpc('auth.refresh', { refresh_token: 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.sig' });
+const refreshDeviceBody = await refreshDevice.json();
+check('auth.refresh 失败时不再吐上游原文', refreshDeviceBody.error.code === 'E_REFRESH_REJECTED', refreshDeviceBody.error);
 
 // 真实上游：带假令牌访问列表 / 容量 / 会员 / 任务，预期统一翻译成 E_TOKEN_INVALID
 for (const action of ['file.list', 'about.quota', 'vip.info', 'offline.list']) {
@@ -62,6 +71,15 @@ for (const action of ['file.list', 'about.quota', 'vip.info', 'offline.list']) {
     body,
   );
 }
+
+// 真实上游：注册验证码链路（假参数，预期上游错误被翻译，而非本地异常）
+const signup = await rpc('auth.verification.send', { email: 'edge-probe@example.com' });
+const signupBody = await signup.json();
+check(
+  'auth.verification.send 假邮箱 -> 上游错误被翻译',
+  signupBody.ok === false && typeof signupBody.error.code === 'string',
+  signupBody,
+);
 
 // 真实上游：refresh_token 换取（假 token，预期 invalid_grant）
 const refresh = await rpc('auth.refresh', { refresh_token: 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.sig' });

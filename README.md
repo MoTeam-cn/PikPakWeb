@@ -30,6 +30,8 @@ PikPak 官方接口
 2. **凭据不出边缘**：刷新令牌所需的 `client_secret` 只在边缘函数里出现，浏览器永远拿不到。
 3. **平台无关**：Cloudflare Pages Functions 与 EdgeOne Makers Cloud Functions 的 EventContext 形状一致（`request` + `env`），
    所以适配层各只有一个函数。
+4. **设备绑定**：登录时生成 16 位 `device_id` 并随会话保存，登录 / 刷新 / 所有上游调用统一带 `x-device-id`——
+   PikPak 把令牌绑在设备上，设备对不上刷新就会回 `invalid_grant: AccessProhibited`（详见 docs/PORTING.md 第四节）。
 
 ## 目录
 
@@ -66,7 +68,7 @@ npm run dev            # http://localhost:5180
 
 ```bash
 npm run typecheck      # vue-tsc，0 错误
-npm test               # 核心冒烟 + 适配层集成，共 21 项断言
+npm test               # 核心冒烟 + 适配层集成，共 24 项断言
 npm run build          # 产物在 dist/
 ```
 

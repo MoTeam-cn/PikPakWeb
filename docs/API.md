@@ -6,7 +6,7 @@
 POST /api/rpc
 content-type: application/json
 x-pikpak-token: <access_token>        // 登录后才需要
-x-device-id: <device_id>              // 可选
+x-device-id: <device_id>              // 登录返回后必须一直带，PikPak 会把令牌绑定到设备
 ```
 
 ```json
@@ -51,8 +51,8 @@ x-device-id: <device_id>              // 可选
 
 | action | params | data |
 |---|---|---|
-| `auth.login` | `username`, `password`, 可选 `deviceId` | `access_token`, `refresh_token`, `expires_in`, `sub`, `user` |
-| `auth.refresh` | `refresh_token` | `access_token`, `refresh_token`, `expires_in` |
+| `auth.login` | `username`, `password`, 可选 `device_id` / `captcha_token` | `access_token`, `refresh_token`, `expires_in`, `sub`, `device_id`, `captcha_url`, `user` |
+| `auth.refresh` | `refresh_token`, `device_id` | `access_token`, `refresh_token`, `expires_in`, `device_id` |
 | `auth.verification.send` | `email` | `verification_id`, `expires_in` |
 | `auth.verification.verify` | `verification_id`, `verification_code` | `verification_token` |
 | `auth.signup` | `email`, `password`, `verification_token` | `access_token`, `refresh_token`, `expires_in`, `sub` |
@@ -107,6 +107,8 @@ x-device-id: <device_id>              // 可选
 | `E_RATE_LIMITED` | 429 | 触发上游频率限制 |
 | `E_VERIFY_CODE_WRONG` | 400 | 验证码错误 |
 | `E_VERIFY_FAILED` | 400 | 验证码校验失败 |
+| `E_REFRESH_REJECTED` | 401 | 刷新令牌被拒（`invalid_grant` / `AccessProhibited`），需重新登录 |
+| `E_CAPTCHA_REQUIRED` | 400 | 上游要求人工过人机校验，`error.detail` 是校验页地址 |
 | `E_NOT_ALLOWED` / `E_FORBIDDEN` | 403 | 代理目标不在白名单 / 代理被关闭 |
 | `E_FILE_NOT_FOUND` | 404 | 秒传时上游找不到同 hash 文件 |
 | `E_OFFLINE_FAILED` / `E_OFFLINE_DELETE_FAILED` | 502 | 离线任务失败 |

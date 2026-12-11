@@ -14,6 +14,7 @@
 import {
   PikPakError,
   STATUS,
+  newDeviceId,
   pikpakCall,
   resolveConfig,
   isProxyableUrl,
@@ -43,24 +44,42 @@ function requireToken(ctx) {
 }
 
 function drive(cfg, options) {
-  return pikpakCall(cfg, Object.assign({ host: 'drive' }, options));
+  return pikpakCall(cfg, Object.assign({ host: 'drive', deviceId: cfg.deviceId }, options));
 }
 
 function user(cfg, options) {
-  return pikpakCall(cfg, Object.assign({ host: 'user' }, options));
+  const opts = options || {};
+  return pikpakCall(
+    cfg,
+    Object.assign({ host: 'user', deviceId: cfg.deviceId }, opts, {
+      // 上游 user 系接口额外认 ?client_id=（alist / PikPakWeb 均如此）
+      query: Object.assign({ client_id: cfg.clientId }, opts.query || {}),
+    }),
+  );
 }
 
-/** 取验证码 token（PikPak 的 shield/captcha/init） */
+/**
+ * 取验证码 token（PikPak 的 shield/captcha/init）。
+ * 参数形态对齐 alist 的 pikpak driver：真实 device_id、redirect_uri、上一枚 captcha_token。
+ * 返回 url 时表示上游要求人工过验证（风控），调用方应把它透出给前端。
+ */
 async function obtainCaptchaToken(cfg, action, meta, deviceId) {
   const data = await user(cfg, {
     path: '/v1/shield/captcha/init',
     method: 'POST',
-    body: { device_id: deviceId || '0', client_id: cfg.clientId, action, meta },
+    body: {
+      captcha_token: '',
+      client_id: cfg.clientId,
+      device_id: deviceId || cfg.deviceId || '0',
+      action,
+      meta,
+      redirect_uri: 'xlaccsdk01://xbase.cloud/callback?state=harbor',
+    },
   });
   if (!data.captcha_token) {
-    throw new PikPakError('E_CAPTCHA', { status: STATUS.CAPTCHA_FAILED, httpStatus: 400 });
+    throw new PikPakError('E_CAPTCHA', { status: STATUS.CAPTCHA_FAILED, httpStatus: 400, detail: data.url || null });
   }
-  return data.captcha_token;
+  return { token: data.captcha_token, url: data.url || '' };
 }
 
 /* ------------------------------------------------------------------ */
@@ -70,41 +89,76 @@ async function obtainCaptchaToken(cfg, action, meta, deviceId) {
 export const ACTIONS = {
   /* ---------- 账号 ---------- */
 
-  /** 登录：captcha init -> /v1/auth/signin -> /v1/user/me */
-  'auth.login': async (cfg, params) => {
+  /**
+   * 登录：captcha init -> /v1/auth/signin -> /v1/user/me
+   * 与 alist 的 pikpak driver 对齐的三处关键细节：
+   *   1. 整个会话绑定一个稳定的 device_id（登录、刷新、后续调用都用它）
+   *   2. signin 的 body 里同时给 client_id 和 client_secret（否则签发的令牌刷新时会被拒：AccessProhibited）
+   *   3. captcha_token 既进 body 也进 X-Captcha-Token 头
+   */
+  'auth.login': async (cfg, params, ctx) => {
     const username = requireParam(params, 'username');
     const password = requireParam(params, 'password');
-    const captchaToken = await obtainCaptchaToken(
-      cfg,
-      'POST:/v1/auth/signin',
-      { email: username },
-      params.deviceId,
-    );
-    const token = await user(cfg, {
-      path: '/v1/auth/signin',
-      method: 'POST',
-      captchaToken,
-      body: { client_id: cfg.clientId, username, password },
-    });
+    const deviceId = (ctx && ctx.deviceId) || params.device_id || newDeviceId();
+    const localCfg = Object.assign({}, cfg, { deviceId });
+    // 上游风控要求人工过校验时，允许前端把拿到的 captcha_token 回填，跳过 init
+    const captcha = params.captcha_token
+      ? { token: String(params.captcha_token), url: '' }
+      : await obtainCaptchaToken(localCfg, 'POST:/v1/auth/signin', { email: username }, deviceId);
+
+    let token;
+    try {
+      token = await user(localCfg, {
+        path: '/v1/auth/signin',
+        method: 'POST',
+        captchaToken: captcha.token,
+        body: {
+          captcha_token: captcha.token,
+          client_id: cfg.clientId,
+          client_secret: cfg.clientSecret,
+          username,
+          password,
+        },
+      });
+    } catch (err) {
+      if (err instanceof PikPakError && err.code === 'E_CAPTCHA' && captcha.url) {
+        throw new PikPakError('E_CAPTCHA_REQUIRED', {
+          status: STATUS.CAPTCHA_FAILED,
+          httpStatus: 400,
+          detail: captcha.url,
+          upstream: err.upstream,
+        });
+      }
+      throw err;
+    }
+
     if (!token.access_token) {
       throw new PikPakError('E_LOGIN_FAILED', { status: STATUS.LOGIN_FAILED, httpStatus: 401 });
     }
-    const profile = await fetchProfile(cfg, token.access_token);
+    const profile = await fetchProfile(localCfg, token.access_token);
     return {
       access_token: token.access_token,
       refresh_token: token.refresh_token,
       expires_in: token.expires_in,
       sub: token.sub,
+      device_id: deviceId,
+      captcha_url: captcha.url || '',
       user: profile,
     };
   },
 
-  /** 用 refresh_token 换新 access_token（客户端凭据只在边缘侧出现） */
-  'auth.refresh': async (cfg, params) => {
+  /**
+   * 用 refresh_token 换新 access_token（客户端凭据只在边缘侧出现）。
+   * 必须带登录时那一个 x-device-id + ?client_id=，否则上游回 invalid_grant: AccessProhibited。
+   */
+  'auth.refresh': async (cfg, params, ctx) => {
     const refreshToken = requireParam(params, 'refresh_token');
-    const data = await user(cfg, {
+    const deviceId = (ctx && ctx.deviceId) || params.device_id || '';
+    const localCfg = Object.assign({}, cfg, { deviceId: deviceId || cfg.deviceId });
+    const data = await user(localCfg, {
       path: '/v1/auth/token',
       method: 'POST',
+      token: undefined,
       body: {
         client_id: cfg.clientId,
         client_secret: cfg.clientSecret,
@@ -113,19 +167,31 @@ export const ACTIONS = {
       },
     });
     if (!data.access_token) {
-      throw new PikPakError('E_TOKEN_INVALID', { status: STATUS.TOKEN_INVALID, httpStatus: 401 });
+      throw new PikPakError('E_REFRESH_REJECTED', { status: STATUS.TOKEN_INVALID, httpStatus: 401 });
     }
-    return { access_token: data.access_token, refresh_token: data.refresh_token || refreshToken, expires_in: data.expires_in };
+    return {
+      access_token: data.access_token,
+      refresh_token: data.refresh_token || refreshToken,
+      expires_in: data.expires_in,
+      device_id: deviceId,
+    };
   },
 
   /** 注册第一步：发送邮箱验证码 */
   'auth.verification.send': async (cfg, params) => {
     const email = requireParam(params, 'email');
-    const captchaToken = await obtainCaptchaToken(cfg, 'POST:/v1/auth/verification', { email }, params.deviceId);
+    const captcha = await obtainCaptchaToken(cfg, 'POST:/v1/auth/verification', { email }, cfg.deviceId);
     const data = await user(cfg, {
       path: '/v1/auth/verification',
       method: 'POST',
-      body: { client_id: cfg.clientId, captcha_token: captchaToken, email, target: 'ANY' },
+      captchaToken: captcha.token,
+      body: {
+        captcha_token: captcha.token,
+        client_id: cfg.clientId,
+        client_secret: cfg.clientSecret,
+        email,
+        target: 'ANY',
+      },
     });
     return { verification_id: data.verification_id, expires_in: data.expires_in };
   },
@@ -150,13 +216,15 @@ export const ACTIONS = {
     const email = requireParam(params, 'email');
     const password = requireParam(params, 'password');
     const verificationToken = requireParam(params, 'verification_token');
-    const captchaToken = await obtainCaptchaToken(cfg, 'POST:/v1/auth/signup', { email }, params.deviceId);
+    const captcha = await obtainCaptchaToken(cfg, 'POST:/v1/auth/signup', { email }, cfg.deviceId);
     const data = await user(cfg, {
       path: '/v1/auth/signup',
       method: 'POST',
-      captchaToken,
+      captchaToken: captcha.token,
       body: {
+        captcha_token: captcha.token,
         client_id: cfg.clientId,
+        client_secret: cfg.clientSecret,
         verification_token: verificationToken,
         email,
         password,
@@ -167,6 +235,7 @@ export const ACTIONS = {
       refresh_token: data.refresh_token,
       expires_in: data.expires_in,
       sub: data.sub,
+      device_id: cfg.deviceId,
     };
   },
 
@@ -546,8 +615,10 @@ export async function handlePikPakRequest(request, env) {
 
       const ctx = {
         token: request.headers.get('x-pikpak-token') || params.access_token || '',
-        deviceId: request.headers.get('x-device-id') || params.deviceId || '',
+        deviceId: request.headers.get('x-device-id') || params.deviceId || params.device_id || '',
       };
+      // device_id 与会话绑定：带上就把所有上游请求都挂在同一设备下
+      cfg.deviceId = ctx.deviceId;
       const data = await handler(cfg, params, ctx);
       const res = ok({ action, ...(data && typeof data === 'object' && !Array.isArray(data) ? data : { result: data }) });
       for (const key of Object.keys(CORS_HEADERS)) res.headers.set(key, CORS_HEADERS[key]);

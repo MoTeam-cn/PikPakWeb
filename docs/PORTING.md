@@ -74,7 +74,33 @@
    之类的字符串会被直接 400（`parsing field "order": "file_name" is not a valid value`）。
    因此核心默认不传 `order`，排序在前端完成（当前页内排序）；需要服务端排序时再补枚举值。
 
-## 四、本期未移植（留给二期）
+## 四、refresh 这一环没有原文可抄
+
+原项目根本没实现令牌刷新（`refresh_token` 存下来却不用），所以 `auth.refresh` 是我按 PikPak 的
+`/v1/auth/token` 契约自己写的 —— **第一版写错了三处**，对照 alist 的 pikpak driver（`drivers/pikpak/util.go`，
+线上跑了很多年的实现）逐行核对后修正：
+
+| # | 第一版（错） | 修正后 | 后果 |
+|---|---|---|---|
+| 1 | signin body 只有 `client_id` | 补上 `client_secret`（alist 在 signin 就带 secret） | 不带 secret 签发的令牌，刷新时会被上游判为 `AccessProhibited` |
+| 2 | 不发送 `X-Device-Id` | 登录生成 16 位十六进制 device_id，登录/刷新/所有 drive 调用统一带上 | PikPak 把令牌与会话设备绑定，设备对不上 → `invalid_grant` |
+| 3 | captcha init 用 `device_id: '0'`、无 `redirect_uri` | 真实 device_id + `redirect_uri` + 上一枚 `captcha_token` | 风控更容易触发，且失败后无法告知前端去人工过校验 |
+
+另外 `user` 系接口统一补了 `?client_id=` 查询参数，`captcha_token` 同时进 body 和 `X-Captcha-Token` 头。
+
+### 实测得到的两个上游行为
+
+1. **刷新令牌被拒的错误形态**：`{"error":"invalid_grant","error_code":4126,"error_description":"AccessProhibited"}`。
+   现在统一翻译成 `E_REFRESH_REJECTED`（`status: 48`），前端收到即清会话并跳登录页，而不是甩一串上游原文。
+2. **风控要求人工校验时会返回校验页地址**：`shield/captcha/init` 的响应里带 `url`
+   （`.../captcha/v2/txCaptcha.html?...&event=signin_check`）且 `meta.result=review`。
+   现在 `auth.login` 会把该地址作为 `E_CAPTCHA_REQUIRED` 的 `detail` 返回，登录页展示「打开人机校验页」
+   并支持把 `captcha_token` 回填后重试（`params.captcha_token` 会跳过 init 直接用于 signin）。
+
+> 说明：以上对齐依据是 alist/OpenList 的公开实现与真实上游返回，**没有用真实账号验证刷新成功**（我这边没有凭据）。
+> 如果刷新仍然失败，前端行为是清会话 + 回登录页，不会卡死；这也是 alist 处理 4126 的方式（重新登录）。
+
+## 五、本期未移植（留给二期）
 
 - 文件上传（分片 `UPLOAD_TYPE_RESUMABLE` 全流程）
 - 手机号验证码登录 / 注册（需图形验证码交互）

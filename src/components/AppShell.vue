@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, h, onMounted } from 'vue';
+import { computed, h, onBeforeUnmount, onMounted } from 'vue';
 import { RouterView, useRoute, useRouter } from 'vue-router';
 import {
   NAvatar,
@@ -26,6 +26,7 @@ import {
   SunnyOutline,
   TrashOutline,
 } from '@vicons/ionicons5';
+import { onAuthExpired } from '@/api/client';
 import { useSessionStore } from '@/stores/session';
 import { useUiStore } from '@/stores/ui';
 import { useFilesStore } from '@/stores/files';
@@ -84,6 +85,15 @@ function onUserMenu(key: string) {
 onMounted(() => {
   if (session.isLoggedIn && !session.quota) void session.refreshAccount();
 });
+
+// 刷新令牌被拒时，边缘侧已经清空会话，这里把用户送回登录页
+const offAuthExpired = onAuthExpired(() => {
+  message.error('登录状态已失效，请重新登录');
+  files.reset();
+  void router.replace({ name: 'login', query: { redirect: route.fullPath } });
+});
+
+onBeforeUnmount(offAuthExpired);
 </script>
 
 <template>

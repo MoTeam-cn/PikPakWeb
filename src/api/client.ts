@@ -16,13 +16,29 @@ const SESSION_KEY = 'pikpak-edge.session.v1';
 export class ApiError extends Error {
   code: string;
   status?: number;
+  /** 服务端附加信息，例如风控要求的人工校验页地址 */
+  detail?: unknown;
 
-  constructor(code: string, message: string, status?: number) {
+  constructor(code: string, message: string, status?: number, detail?: unknown) {
     super(message);
     this.name = 'ApiError';
     this.code = code;
     this.status = status;
+    this.detail = detail;
   }
+}
+
+const AUTH_EXPIRED_EVENT = 'pikpak-edge:auth-expired';
+
+/** 令牌彻底失效（刷新也被拒）时触发，UI 据此踢回登录页 */
+export function onAuthExpired(listener: () => void): () => void {
+  const handler = () => listener();
+  window.addEventListener(AUTH_EXPIRED_EVENT, handler);
+  return () => window.removeEventListener(AUTH_EXPIRED_EVENT, handler);
+}
+
+function notifyAuthExpired(): void {
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
 }
 
 /* ------------------------------------------------------------------ */
@@ -71,12 +87,14 @@ export function onSessionChange(listener: (session: Session | null) => void): ()
 interface Envelope<T> {
   ok: boolean;
   data?: T;
-  error?: { code: string; message: string; status?: number };
+  error?: { code: string; message: string; status?: number; detail?: unknown };
 }
 
 async function rpcRaw<T>(action: string, params: Record<string, unknown> = {}, token?: string): Promise<T> {
   const headers: Record<string, string> = { 'content-type': 'application/json' };
   if (token) headers['x-pikpak-token'] = token;
+  const deviceId = getSession()?.device_id;
+  if (deviceId) headers['x-device-id'] = deviceId;
 
   let response: Response;
   try {
@@ -97,7 +115,12 @@ async function rpcRaw<T>(action: string, params: Record<string, unknown> = {}, t
   }
 
   if (!payload.ok) {
-    throw new ApiError(payload.error?.code || 'E_UPSTREAM', payload.error?.message || '请求失败', payload.error?.status);
+    throw new ApiError(
+      payload.error?.code || 'E_UPSTREAM',
+      payload.error?.message || '请求失败',
+      payload.error?.status,
+      payload.error?.detail,
+    );
   }
   return payload.data as T;
 }
@@ -108,14 +131,16 @@ async function refreshToken(): Promise<string | null> {
   const session = getSession();
   if (!session?.refresh_token) return null;
   if (!refreshing) {
-    refreshing = rpcRaw<{ access_token: string; refresh_token?: string; expires_in?: number }>('auth.refresh', {
-      refresh_token: session.refresh_token,
-    })
+    refreshing = rpcRaw<{ access_token: string; refresh_token?: string; expires_in?: number; device_id?: string }>(
+      'auth.refresh',
+      { refresh_token: session.refresh_token, device_id: session.device_id },
+    )
       .then((data) => {
         const next: Session = {
           access_token: data.access_token,
           refresh_token: data.refresh_token || session.refresh_token,
           expires_at: Date.now() + Math.max(60, data.expires_in || 7200) * 1000,
+          device_id: data.device_id || session.device_id,
           user: session.user,
         };
         setSession(next);
@@ -123,6 +148,7 @@ async function refreshToken(): Promise<string | null> {
       })
       .catch(() => {
         setSession(null);
+        notifyAuthExpired();
         return null;
       })
       .finally(() => {
@@ -166,7 +192,8 @@ export interface FileListQuery {
 
 export const api = {
   /* 账号 */
-  login: (username: string, password: string) => rpc<LoginResult>('auth.login', { username, password }),
+  login: (username: string, password: string, captchaToken?: string) =>
+    rpc<LoginResult>('auth.login', { username, password, captcha_token: captchaToken || undefined }),
 
   me: () => rpc<UserProfile>('auth.me'),
 

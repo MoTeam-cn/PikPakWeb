@@ -12,6 +12,8 @@ export interface Session {
   refresh_token: string;
   /** 过期时间戳（毫秒） */
   expires_at: number;
+  /** 与令牌绑定的设备 ID，登录、刷新、后续调用必须一致 */
+  device_id?: string;
   user: UserProfile | null;
 }
 
@@ -79,6 +81,9 @@ export interface LoginResult {
   refresh_token: string;
   expires_in: number;
   sub?: string;
+  device_id?: string;
+  /** 非空表示上游要求人工过人机校验 */
+  captcha_url?: string;
   user: UserProfile;
 }
 
