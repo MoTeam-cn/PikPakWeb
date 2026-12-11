@@ -28,6 +28,8 @@ const loginLoading = ref(false);
 const loginError = ref('');
 const captchaUrl = ref('');
 const captchaToken = ref('');
+const regionBlocked = ref(false);
+const diagnoseNote = ref('');
 
 const step = ref(0);
 const reg = reactive({ email: '', code: '', password: '', verificationId: '', verificationToken: '' });
@@ -52,8 +54,25 @@ async function submitLogin() {
     go();
   } catch (err) {
     loginError.value = err instanceof Error ? err.message : '登录失败';
-    if (err instanceof ApiError && err.code === 'E_CAPTCHA_REQUIRED' && typeof err.detail === 'string') {
-      captchaUrl.value = err.detail;
+    regionBlocked.value = false;
+    if (err instanceof ApiError) {
+      if (err.code === 'E_CAPTCHA_REQUIRED' && typeof err.detail === 'string') {
+        captchaUrl.value = err.detail;
+      }
+      // signin 返回 invalid_grant / AccessProhibited：上游按出口地区/风控拒绝，与请求体无关
+      const upstreamText = String(err.detail ?? '') + (err.endpoint ?? '');
+      regionBlocked.value =
+        err.endpoint?.includes('/v1/auth/signin') === true ||
+        /AccessProhibited|invalid_grant/.test(upstreamText) ||
+        /AccessProhibited/.test(loginError.value);
+      if (regionBlocked.value) {
+        try {
+          const info = await api.diagnose();
+          diagnoseNote.value = '上游判定出口地区：' + (info.country_code || '未知') + (info.human_captcha_required ? '（要求人工人机校验）' : '');
+        } catch {
+          diagnoseNote.value = '';
+        }
+      }
     }
   } finally {
     loginLoading.value = false;
@@ -149,7 +168,16 @@ async function submitSignup() {
             </n-form-item>
             <n-alert v-if="loginError" type="error" :bordered="false" style="margin-bottom: 12px">
               <div>{{ loginError }}</div>
-              <div v-if="captchaUrl" style="margin-top: 8px">
+              <div v-if="regionBlocked" style="margin-top: 8px; line-height: 1.7">
+              <strong>这不是账号或密码的问题</strong>：PikPak 的登录接口按出口 IP 所属地区做限制，
+              当前环境被判定为受限地区，会直接返回 <code>invalid_grant: AccessProhibited</code>。
+              <div v-if="diagnoseNote" class="pe-muted" style="margin-top: 4px">{{ diagnoseNote }}</div>
+              <div class="pe-muted" style="margin-top: 4px">
+                解决方式：把站点部署到境外边缘节点（Cloudflare Pages / EdgeOne Makers），
+                或本地用 <code>PIKPAK_PROXY</code> 指一个境外代理再启动。
+              </div>
+            </div>
+            <div v-if="captchaUrl" style="margin-top: 8px">
                 <n-button tag="a" :href="captchaUrl" target="_blank" size="tiny" type="primary" secondary>
                   打开人机校验页
                 </n-button>

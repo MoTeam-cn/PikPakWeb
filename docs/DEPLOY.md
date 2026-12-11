@@ -16,6 +16,24 @@ npm install
 npm run dev        # http://localhost:5180
 ```
 
+### 大陆出口必须走代理才能登录
+
+PikPak 对部分地区（如 CN）的登录请求直接返回 `invalid_grant: AccessProhibited`，
+这与请求体写法无关。点「设置 → 环境诊断」可看到上游把你判定成哪个地区。
+
+```bash
+# 让上游请求经本地代理转发（undici 的 ProxyAgent）
+PIKPAK_PROXY=http://127.0.0.1:7890 npm run dev
+```
+
+其他可用开关（也可写进环境变量）：
+
+| 变量 | 作用 |
+|---|---|
+| `PIKPAK_AUTH_MODE` | `legacy`（默认，与 PikPakWeb 请求体逐字段一致）/ `strict`（alist 形态，带 client_secret 与 device 绑定） |
+
+生产环境部署到境外边缘节点（Cloudflare Pages / EdgeOne Makers）时，出网本身就在境外，无需代理。
+
 `/api/*` 由 `vite.config.ts` 内的插件直接转给 `edge-core/pikpak-core.js`，与线上同一份代码。
 改 `edge-core/` 里的文件会触发 dev server 重启。
 

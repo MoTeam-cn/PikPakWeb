@@ -12,7 +12,8 @@ import {
   useMessage,
 } from 'naive-ui';
 import { InformationCircleOutline } from '@vicons/ionicons5';
-import { health } from '@/api/client';
+import { api, health } from '@/api/client';
+import type { DiagnoseResult } from '@/api/types';
 import { useSessionStore } from '@/stores/session';
 import { useUiStore } from '@/stores/ui';
 import type { ThemeMode } from '@/stores/ui';
@@ -25,6 +26,19 @@ const dialog = useDialog();
 
 const healthInfo = ref<{ service: string; version: string; proxy_download: boolean } | null>(null);
 const healthError = ref('');
+const diagnose = ref<DiagnoseResult | null>(null);
+const diagnosing = ref(false);
+
+async function runDiagnose() {
+  diagnosing.value = true;
+  try {
+    diagnose.value = await api.diagnose();
+  } catch (err) {
+    message.error(err instanceof Error ? err.message : '诊断失败');
+  } finally {
+    diagnosing.value = false;
+  }
+}
 
 const viewOptions = [
   { label: '列表', value: 'list' },
@@ -127,6 +141,38 @@ onMounted(async () => {
         <span>危险操作</span>
         <n-button size="small" type="error" secondary @click="clearLocal">清除本地数据</n-button>
       </div>
+    </div>
+
+    <div class="card pe-panel">
+      <div class="card-title">
+        <span>环境诊断</span>
+        <n-button size="tiny" secondary :loading="diagnosing" @click="runDiagnose">运行诊断</n-button>
+      </div>
+      <div class="row">
+        <span>上游出口地区</span>
+        <n-tag v-if="diagnose" :type="diagnose.country_code === 'CN' ? 'error' : 'success'" :bordered="false">
+          {{ diagnose.country_code || '未受限（未要求人工校验）' }}
+        </n-tag>
+        <n-tag v-else :bordered="false">未运行</n-tag>
+      </div>
+      <div class="row">
+        <span>人工人机校验</span>
+        <n-tag v-if="diagnose" :type="diagnose.human_captcha_required ? 'warning' : 'success'" :bordered="false">
+          {{ diagnose.human_captcha_required ? '上游要求人工过校验' : '不需要' }}
+        </n-tag>
+        <span v-else class="pe-muted">—</span>
+      </div>
+      <div class="row">
+        <span>登录请求形态</span>
+        <n-tag v-if="diagnose" :bordered="false">{{ diagnose.auth_mode === 'strict' ? 'strict（alist 形态）' : 'legacy（PikPakWeb 原样）' }}</n-tag>
+        <span v-else class="pe-muted">—</span>
+      </div>
+      <p v-if="diagnose" class="pe-muted about">{{ diagnose.note }}</p>
+      <p v-else class="pe-muted about">
+        诊断只调用一次 captcha init，不涉及账号数据。它会告诉你上游把当前出口 IP 判成哪个地区——
+        PikPak 对部分地区的登录请求会直接返回 <code>invalid_grant: AccessProhibited</code>，
+        这种情况和请求体写法无关，换出口（部署到边缘节点或用 <code>PIKPAK_PROXY</code>）才能解决。
+      </p>
     </div>
 
     <div class="card pe-panel">

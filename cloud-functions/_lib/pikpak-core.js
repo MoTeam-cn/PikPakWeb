@@ -64,18 +64,19 @@ function user(cfg, options) {
  * 返回 url 时表示上游要求人工过验证（风控），调用方应把它透出给前端。
  */
 async function obtainCaptchaToken(cfg, action, meta, deviceId) {
-  const data = await user(cfg, {
-    path: '/v1/shield/captcha/init',
-    method: 'POST',
-    body: {
-      captcha_token: '',
-      client_id: cfg.clientId,
-      device_id: deviceId || cfg.deviceId || '0',
-      action,
-      meta,
-      redirect_uri: 'xlaccsdk01://xbase.cloud/callback?state=harbor',
-    },
-  });
+  const strict = cfg.authMode === 'strict';
+  const body = strict
+    ? {
+        captcha_token: '',
+        client_id: cfg.clientId,
+        device_id: deviceId || cfg.deviceId || '0',
+        action,
+        meta,
+        redirect_uri: 'xlaccsdk01://xbase.cloud/callback?state=harbor',
+      }
+    : // legacy：与 PikPakWeb 的 GetVerifiedCode.php / Login.php 一致
+      { device_id: '0', client_id: cfg.clientId, action, meta };
+  const data = await user(cfg, { path: '/v1/shield/captcha/init', method: 'POST', body });
   if (!data.captcha_token) {
     throw new PikPakError('E_CAPTCHA', { status: STATUS.CAPTCHA_FAILED, httpStatus: 400, detail: data.url || null });
   }
@@ -99,7 +100,8 @@ export const ACTIONS = {
   'auth.login': async (cfg, params, ctx) => {
     const username = requireParam(params, 'username');
     const password = requireParam(params, 'password');
-    const deviceId = (ctx && ctx.deviceId) || params.device_id || newDeviceId();
+    const strict = cfg.authMode === 'strict';
+    const deviceId = strict ? (ctx && ctx.deviceId) || params.device_id || newDeviceId() : '';
     const localCfg = Object.assign({}, cfg, { deviceId });
     // 上游风控要求人工过校验时，允许前端把拿到的 captcha_token 回填，跳过 init
     const captcha = params.captcha_token
@@ -108,18 +110,29 @@ export const ACTIONS = {
 
     let token;
     try {
-      token = await user(localCfg, {
-        path: '/v1/auth/signin',
-        method: 'POST',
-        captchaToken: captcha.token,
-        body: {
-          captcha_token: captcha.token,
-          client_id: cfg.clientId,
-          client_secret: cfg.clientSecret,
-          username,
-          password,
-        },
-      });
+      // legacy 模式：请求体与 PikPakWeb 的 Login.php 完全一致（captcha_token 只走请求头）
+      token = await user(
+        localCfg,
+        strict
+          ? {
+              path: '/v1/auth/signin',
+              method: 'POST',
+              captchaToken: captcha.token,
+              body: {
+                captcha_token: captcha.token,
+                client_id: cfg.clientId,
+                client_secret: cfg.clientSecret,
+                username,
+                password,
+              },
+            }
+          : {
+              path: '/v1/auth/signin',
+              method: 'POST',
+              captchaToken: captcha.token,
+              body: { client_id: cfg.clientId, username, password },
+            },
+      );
     } catch (err) {
       if (err instanceof PikPakError && err.code === 'E_CAPTCHA' && captcha.url) {
         throw new PikPakError('E_CAPTCHA_REQUIRED', {
@@ -142,6 +155,7 @@ export const ACTIONS = {
       expires_in: token.expires_in,
       sub: token.sub,
       device_id: deviceId,
+      auth_mode: cfg.authMode,
       captcha_url: captcha.url || '',
       user: profile,
     };
@@ -241,6 +255,41 @@ export const ACTIONS = {
 
   /** 当前账号资料 */
   'auth.me': async (cfg, params, ctx) => fetchProfile(cfg, requireToken(ctx)),
+
+  /**
+   * 诊断：不打账号接口，只做一次 captcha init，把上游判定出的信息摊开。
+   * 用来区分「请求写错了」还是「出口 IP 被上游按地区/风控拒了」。
+   */
+  'system.diagnose': async (cfg, params, ctx) => {
+    const email = params.email || 'diagnose@example.com';
+    const captcha = await obtainCaptchaToken(
+      Object.assign({}, cfg, { deviceId: ctx.deviceId || cfg.deviceId || '0' }),
+      'POST:/v1/auth/signin',
+      { email },
+      ctx.deviceId || cfg.deviceId || '0',
+    );
+    let country = null;
+    let event = null;
+    try {
+      const parsed = new URL(captcha.url);
+      country = parsed.searchParams.get('countryCode');
+      event = parsed.searchParams.get('event');
+    } catch (e) {
+      /* 没有 url 属于正常情况（未触发风控） */
+    }
+    return {
+      client_id: cfg.clientId,
+      auth_mode: cfg.authMode,
+      captcha_token: Boolean(captcha.token),
+      human_captcha_required: Boolean(captcha.url),
+      country_code: country,
+      captcha_event: event,
+      edge_ip: null,
+      note:
+        'country_code 是上游按出口 IP 判定的地区。PikPak 对部分地区（如 CN）不提供服务，登录会被拒（invalid_grant / AccessProhibited）。' +
+        '这不是请求体的问题：请让请求从境外出口发出（部署到边缘节点，或本地用 PIKPAK_PROXY 走代理）。',
+    };
+  },
 
   /* ---------- 文件 ---------- */
 

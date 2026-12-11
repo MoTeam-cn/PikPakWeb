@@ -97,6 +97,30 @@
    现在 `auth.login` 会把该地址作为 `E_CAPTCHA_REQUIRED` 的 `detail` 返回，登录页展示「打开人机校验页」
    并支持把 `captcha_token` 回填后重试（`params.captcha_token` 会跳过 init 直接用于 signin）。
 
+### 真正的原因：PikPak 按出口 IP 地区拒绝登录
+
+`/v1/auth/signin` **会**返回 `invalid_grant` / `error_code: 4126` / `AccessProhibited`——
+这不是请求体写错，而是上游按**出口 IP 所属地区**拒绝服务。实测本机出口（成都电信 171.221.38.122）
+时，`shield/captcha/init` 返回的校验页 URL 里就明写着 `countryCode=CN`、`event=signin_check`、
+`meta.result=review`；同一份请求体换到境外出口即可正常登录（PikPakWeb 的公开站点 `pikpak.kinh.cc`
+跑在境外服务器上，所以"它那个能直接登录"）。
+
+```bash
+# 本地验证上游怎么判定你的出口（不碰账号数据）
+curl -s -X POST http://127.0.0.1:5180/api/rpc -H 'content-type: application/json' \
+  -d '{"action":"system.diagnose","params":{}}'
+# => {"country_code":"CN","human_captcha_required":true,"captcha_event":"signin_check",...}
+```
+
+因此本版做了三件事：
+
+1. 默认 `PIKPAK_AUTH_MODE=legacy`：登录请求体与 PikPakWeb 的 `Login.php` **逐字段一致**
+   （`{device_id:'0', client_id, action, meta}` + `X-Captcha-Token` 头 + signin 只带 `{client_id, username, password}`），
+   先排除"是我改写导致"的可能；需要刷新链路时才切 `strict`（alist 形态）。
+2. 新增 `system.diagnose`：一次 captcha init 就报出上游判定的地区码、是否要求人工校验、当前登录形态。
+3. 本地开发支持 `PIKPAK_PROXY`：让上游请求走境外代理，vite dev 里用 undici 的 ProxyAgent 转发
+   （`PIKPAK_PROXY=http://127.0.0.1:7890 npm run dev`）。生产部署到边缘节点本身就在境外出口。
+
 ### 一个容易误判的现象
 
 上游 `invalid_grant` / `AccessProhibited` **只可能来自 `/v1/auth/token`（刷新）**，不可能来自

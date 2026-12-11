@@ -139,6 +139,9 @@ export function resolveConfig(env) {
     userAgent: e.PIKPAK_USER_AGENT || DEFAULT_USER_AGENT,
     timeoutMs: Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 20000,
     proxyDownload: String(e.PIKPAK_PROXY_DOWNLOAD || '1') !== '0',
+    // legacy：与 PikPakWeb 的 PHP 请求逐字段一致（默认，最忠实）
+    // strict：alist 形态（signin 带 client_secret、全程带 x-device-id），为刷新链路准备
+    authMode: String(e.PIKPAK_AUTH_MODE || 'legacy') === 'strict' ? 'strict' : 'legacy',
     fetchImpl: e.PIKPAK_FETCH || globalThis.fetch.bind(globalThis),
   };
 }

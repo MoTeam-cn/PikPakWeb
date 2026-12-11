@@ -18,13 +18,16 @@ export class ApiError extends Error {
   status?: number;
   /** 服务端附加信息，例如风控要求的人工校验页地址 */
   detail?: unknown;
+  /** 出问题的上游接口，例如 "POST https://user.mypikpak.com/v1/auth/signin" */
+  endpoint?: string;
 
-  constructor(code: string, message: string, status?: number, detail?: unknown) {
+  constructor(code: string, message: string, status?: number, detail?: unknown, endpoint?: string) {
     super(message);
     this.name = 'ApiError';
     this.code = code;
     this.status = status;
     this.detail = detail;
+    this.endpoint = endpoint;
   }
 }
 
@@ -92,7 +95,13 @@ export function onSessionChange(listener: (session: Session | null) => void): ()
 interface Envelope<T> {
   ok: boolean;
   data?: T;
-  error?: { code: string; message: string; status?: number; detail?: unknown };
+  error?: {
+    code: string;
+    message: string;
+    status?: number;
+    detail?: unknown;
+    upstream?: { endpoint?: string } | null;
+  };
 }
 
 async function rpcRaw<T>(action: string, params: Record<string, unknown> = {}, token?: string): Promise<T> {
@@ -125,6 +134,7 @@ async function rpcRaw<T>(action: string, params: Record<string, unknown> = {}, t
       payload.error?.message || '请求失败',
       payload.error?.status,
       payload.error?.detail,
+      payload.error?.upstream?.endpoint || undefined,
     );
   }
   return payload.data as T;
@@ -256,6 +266,9 @@ export const api = {
   activate: (code: string) => rpc<{ activated: boolean }>('vip.activate', { activation_code: code }),
 
   invite: () => rpc<Record<string, unknown>>('invite.info'),
+
+  /** 环境诊断：不碰账号数据，看上游怎么判定当前出口 */
+  diagnose: () => rpc<import('./types').DiagnoseResult>('system.diagnose', {}),
 };
 
 /** 直链走边缘代理（可选），避免跨域与防盗链 */

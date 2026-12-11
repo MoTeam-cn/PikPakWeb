@@ -68,7 +68,7 @@ npm run dev            # http://localhost:5180
 
 ```bash
 npm run typecheck      # vue-tsc，0 错误
-npm test               # 核心冒烟 + 适配层集成，共 24 项断言
+npm test               # 核心冒烟 + 适配层集成，共 25 项断言
 npm run build          # 产物在 dist/
 ```
 
@@ -122,6 +122,8 @@ npx wrangler pages deploy dist  # Cloudflare Pages
 | `PIKPAK_USER_AGENT` | `PikPakWeb (github.com/UallenQbit/PikPakWeb)` | 上游 User-Agent |
 | `PIKPAK_TIMEOUT_MS` | `20000` | 上游超时 |
 | `PIKPAK_PROXY_DOWNLOAD` | `1` | 设为 `0` 关闭 `/api/stream` 直链代理 |
+| `PIKPAK_AUTH_MODE` | `legacy` | `legacy` 与 PikPakWeb 请求体逐字段一致；`strict` 为 alist 形态（带 client_secret + device 绑定） |
+| `PIKPAK_PROXY` | 空 | 仅本地开发：让上游请求走该代理（大陆出口登录会被上游按地区拒） |
 
 ## 安全与免责
 

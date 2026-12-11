@@ -101,6 +101,7 @@ x-device-id: <device_id>              // 登录返回后必须一直带，PikPak
 | `vip.products` | `body` | 上游原始商品结构 |
 | `vip.activate` | `activation_code` | `activated` |
 | `invite.info` | — | 上游原始邀请结构（`add_days` 等） |
+| `system.diagnose` | 可选 `email` | `auth_mode`, `country_code`, `human_captcha_required`, `captcha_event`, `note`（不需要令牌，不碰账号数据） |
 
 ## 错误码
 

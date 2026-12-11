@@ -72,6 +72,15 @@ for (const action of ['file.list', 'about.quota', 'vip.info', 'offline.list']) {
   );
 }
 
+// 真实上游：诊断动作应报出上游判定出的地区码与是否需要人工校验
+const diag = await rpc('system.diagnose', {});
+const diagBody = await diag.json();
+check(
+  'system.diagnose 返回 auth_mode 与地区判定',
+  diagBody.ok === true && typeof diagBody.data.auth_mode === 'string' && 'country_code' in diagBody.data,
+  diagBody,
+);
+
 // 真实上游：注册验证码链路（假参数，预期上游错误被翻译，而非本地异常）
 const signup = await rpc('auth.verification.send', { email: 'edge-probe@example.com' });
 const signupBody = await signup.json();

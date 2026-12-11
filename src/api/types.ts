@@ -87,6 +87,16 @@ export interface LoginResult {
   user: UserProfile;
 }
 
+export interface DiagnoseResult {
+  client_id: string;
+  auth_mode: string;
+  captcha_token: boolean;
+  human_captcha_required: boolean;
+  country_code: string | null;
+  captcha_event: string | null;
+  note: string;
+}
+
 export interface VerificationSendResult {
   verification_id: string;
   expires_in?: number;
