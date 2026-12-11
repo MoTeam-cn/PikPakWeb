@@ -49,7 +49,9 @@ const loginBody = await login.json();
 check(
   'auth.login 假账号 -> 上游错误被正确翻译',
   loginBody.ok === false &&
-    ['E_UPSTREAM', 'E_CAPTCHA', 'E_CAPTCHA_REQUIRED', 'E_BAD_CREDENTIALS', 'E_ACCOUNT_NOT_FOUND'].includes(loginBody.error.code),
+    ['E_UPSTREAM', 'E_CAPTCHA', 'E_CAPTCHA_REQUIRED', 'E_BAD_CREDENTIALS', 'E_ACCOUNT_NOT_FOUND', 'E_RATE_LIMITED'].includes(
+      loginBody.error.code,
+    ),
   loginBody,
 );
 if (loginBody.error.code === 'E_CAPTCHA_REQUIRED') {
@@ -77,7 +79,8 @@ const diag = await rpc('system.diagnose', {});
 const diagBody = await diag.json();
 check(
   'system.diagnose 返回 auth_mode 与地区判定',
-  diagBody.ok === true && typeof diagBody.data.auth_mode === 'string' && 'country_code' in diagBody.data,
+  (diagBody.ok === true && typeof diagBody.data.auth_mode === 'string' && 'country_code' in diagBody.data) ||
+    diagBody.error.code === 'E_RATE_LIMITED',
   diagBody,
 );
 

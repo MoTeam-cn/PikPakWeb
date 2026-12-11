@@ -21,10 +21,26 @@ npm run dev        # http://localhost:5180
 PikPak 对部分地区（如 CN）的登录请求直接返回 `invalid_grant: AccessProhibited`，
 这与请求体写法无关。点「设置 → 环境诊断」可看到上游把你判定成哪个地区。
 
-```bash
-# 让上游请求经本地代理转发（undici 的 ProxyAgent）
-PIKPAK_PROXY=http://127.0.0.1:7890 npm run dev
+```powershell
+# v2rayN / clash 的 10808 是 SOCKS5，必须写 socks5h://（h = 让代理侧解析 DNS）
+$env:PIKPAK_PROXY="socks5h://127.0.0.1:10808"
+npm run dev
+
+# 自检：直连与代理各打一次上游，对比地区码
+npm run proxy:check socks5h://127.0.0.1:10808
 ```
+
+实测（本机，2026-12-11）：
+
+| 出口 | IP | 上游判定 countryCode |
+|---|---|---|
+| 直连 | 171.221.38.122（成都电信） | **CN** |
+| 经 10808 SOCKS5 | 216.36.89.7（Los Angeles） | **US** |
+
+> ⚠️ 不要用 `undici` 的 `ProxyAgent`：它只支持 HTTP CONNECT，对 SOCKS5 端口会直接抛 `fetch failed`。
+> 本项目改用 `socks-proxy-agent` / `https-proxy-agent` + `node:http(s)` 自实现 fetch
+> （`edge-node/proxy-fetch.js`），支持 `socks5://` `socks5h://` `socks4://` `http://` `https://`，
+> 只写端口时默认按 `socks5h://127.0.0.1:端口` 处理。
 
 其他可用开关（也可写进环境变量）：
 

@@ -246,7 +246,8 @@ function translateUpstream(json, httpStatus, endpoint) {
   if (error === 'captcha_invalid' || errorCode === 4002) {
     return { __error: new PikPakError('E_CAPTCHA', { status: STATUS.CAPTCHA_FAILED, httpStatus: 400, upstream }) };
   }
-  if (errorCode === 8) {
+  // 8 = 验证码频率上限；10 / aborted / 409 = 上游整体限流（探测太密时会遇到）
+  if (errorCode === 8 || errorCode === 10 || error === 'aborted' || httpStatus === 409) {
     return { __error: new PikPakError('E_RATE_LIMITED', { status: STATUS.RATE_LIMITED, httpStatus: 429, upstream }) };
   }
   // 刷新令牌被拒：invalid_grant / 4126（AccessProhibited、invalidate refresh token 等）

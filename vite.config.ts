@@ -6,30 +6,22 @@ import { fileURLToPath } from 'node:url';
  * 本地开发把 /api/* 直接交给 edge-core 处理，和线上边缘函数跑的是同一份代码，
  * 因此不需要额外起后端进程，也不存在「本地一套、线上另一套」的偏差。
  */
-let proxyFetchMemo: ((input: any, init?: any) => Promise<Response>) | null | undefined;
+let proxyFetchMemo: { proxy: string; fetch?: (input: any, init?: any) => Promise<Response> } | null = null;
 
 /**
- * 本地可选代理：设置了 PIKPAK_PROXY / HTTPS_PROXY 时，把上游请求交给它转发。
+ * 本地可选代理：设置了 PIKPAK_PROXY 时，把上游请求交给它转发。
  * 原因：PikPak 按出口 IP 所属地区做限制，大陆出口登录会直接被拒
  * （/v1/auth/signin 返回 invalid_grant: AccessProhibited）。
+ * 支持 socks5h://（v2rayN / clash 的 10808 之类）与 http:// 两种。
  */
 async function getProxyFetch() {
-  if (proxyFetchMemo !== undefined) return proxyFetchMemo ?? undefined;
-  const proxy = process.env.PIKPAK_PROXY || process.env.HTTPS_PROXY || process.env.HTTP_PROXY || '';
-  if (!proxy) {
-    proxyFetchMemo = null;
-    return undefined;
-  }
-  try {
-    const { ProxyAgent } = await import('undici');
-    const dispatcher = new ProxyAgent(proxy);
-    proxyFetchMemo = ((input: any, init: any = {}) => fetch(input, { ...init, dispatcher } as any)) as any;
-    console.log('[pikpak-edge] 上游请求经代理转发：' + proxy);
-  } catch (err) {
-    console.warn('[pikpak-edge] 代理初始化失败（缺少 undici？），将直连上游：', err);
-    proxyFetchMemo = null;
-  }
-  return proxyFetchMemo ?? undefined;
+  const proxy = process.env.PIKPAK_PROXY || process.env.PROXY || '';
+  if (!proxy) return undefined;
+  if (proxyFetchMemo && proxyFetchMemo.proxy === proxy) return proxyFetchMemo.fetch;
+  const { createProxyFetch } = await import('./edge-node/proxy-fetch.js');
+  const fetchImpl = await createProxyFetch(proxy);
+  proxyFetchMemo = { proxy, fetch: fetchImpl };
+  return fetchImpl;
 }
 
 function edgeApiDev(): Plugin {

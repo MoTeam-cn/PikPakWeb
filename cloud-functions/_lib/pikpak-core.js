@@ -637,6 +637,8 @@ export async function handlePikPakRequest(request, env) {
         version: '0.1.0',
         runtime: typeof navigator !== 'undefined' && navigator.userAgent ? navigator.userAgent : 'node',
         proxy_download: cfg.proxyDownload,
+        upstream_proxy: Boolean(env && env.PIKPAK_FETCH),
+        auth_mode: cfg.authMode,
         time: new Date().toISOString(),
       });
     }

@@ -15,15 +15,19 @@
     "test:adapters": "node scripts/test-adapters.mjs",
     "test": "node scripts/test-core.mjs && node scripts/test-adapters.mjs",
     "deploy:edgeone": "npm run sync:core && npm run build && edgeone makers deploy",
-    "deploy:cf": "npm run sync:core && npm run build && wrangler pages deploy dist"
+    "deploy:cf": "npm run sync:core && npm run build && wrangler pages deploy dist",
+    "proxy:check": "node scripts/proxy-check.mjs",
+    "proxy:login": "node scripts/login-compare.mjs"
   },
   "dependencies": {
     "@vicons/ionicons5": "^0.13.0",
+    "https-proxy-agent": "^9.1.0",
     "naive-ui": "^2.40.3",
     "pinia": "^2.2.6",
+    "socks-proxy-agent": "^10.1.0",
+    "undici": "^8.14.1",
     "vue": "^3.5.13",
-    "vue-router": "^4.4.5",
-    "undici": "^8.14.1"
+    "vue-router": "^4.4.5"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",

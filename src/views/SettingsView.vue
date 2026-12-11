@@ -24,7 +24,13 @@ const session = useSessionStore();
 const message = useMessage();
 const dialog = useDialog();
 
-const healthInfo = ref<{ service: string; version: string; proxy_download: boolean } | null>(null);
+const healthInfo = ref<{
+  service: string;
+  version: string;
+  proxy_download: boolean;
+  upstream_proxy?: boolean;
+  auth_mode?: string;
+} | null>(null);
 const healthError = ref('');
 const diagnose = ref<DiagnoseResult | null>(null);
 const diagnosing = ref(false);
@@ -127,6 +133,12 @@ onMounted(async () => {
         <span>直链代理</span>
         <n-tag :type="healthInfo?.proxy_download ? 'success' : 'warning'" :bordered="false">
           {{ healthInfo?.proxy_download ? '已启用' : '已停用' }}
+        </n-tag>
+      </div>
+      <div class="row">
+        <span>上游代理</span>
+        <n-tag :type="healthInfo?.upstream_proxy ? 'success' : 'default'" :bordered="false">
+          {{ healthInfo?.upstream_proxy ? '已启用（PIKPAK_PROXY）' : '直连' }}
         </n-tag>
       </div>
       <div class="row">

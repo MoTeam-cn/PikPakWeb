@@ -123,7 +123,7 @@ npx wrangler pages deploy dist  # Cloudflare Pages
 | `PIKPAK_TIMEOUT_MS` | `20000` | 上游超时 |
 | `PIKPAK_PROXY_DOWNLOAD` | `1` | 设为 `0` 关闭 `/api/stream` 直链代理 |
 | `PIKPAK_AUTH_MODE` | `legacy` | `legacy` 与 PikPakWeb 请求体逐字段一致；`strict` 为 alist 形态（带 client_secret + device 绑定） |
-| `PIKPAK_PROXY` | 空 | 仅本地开发：让上游请求走该代理（大陆出口登录会被上游按地区拒） |
+| `PIKPAK_PROXY` | 空 | 让上游请求走该代理，如 `socks5h://127.0.0.1:10808` / `http://127.0.0.1:7890`（大陆出口登录会被上游按地区拒） |
 
 ## 安全与免责
 
