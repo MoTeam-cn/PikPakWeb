@@ -55,7 +55,12 @@ check(
   loginBody,
 );
 if (loginBody.error.code === 'E_CAPTCHA_REQUIRED') {
-  check('E_CAPTCHA_REQUIRED 带出人工校验页地址', typeof loginBody.error.detail === 'string' && loginBody.error.detail.startsWith('https://'), loginBody.error);
+  const detail = loginBody.error.detail || {};
+  check(
+    'E_CAPTCHA_REQUIRED 带出校验页 + 回跳地址',
+    typeof detail.captcha_url === 'string' && detail.captcha_url.startsWith('https://') && typeof detail.redirect_uri === 'string',
+    detail,
+  );
 }
 
 // 设备 ID 必须被带回给前端，且刷新时原样复用

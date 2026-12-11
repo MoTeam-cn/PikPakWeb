@@ -62,6 +62,9 @@ npm run proxy:check socks5h://127.0.0.1:10808
 3. 页面按 `redirect_uri` 跳到本站 `/captcha-callback`，自动收下 `captcha_token` 存进 localStorage；
 4. 回登录页，token 已自动填入，直接点登录。
 
+> 回跳地址由**浏览器实际访问的 origin** 生成（dev 下取自请求的 Host 头，线上取真实 URL）。
+> 改了 `vite.config.ts` 必须**重启** `npm run dev`，配置改动不会热更新 —— 否则你会看到回跳地址指向一个没人监听的端口。
+
 回跳地址默认取当前站点 origin（`http://127.0.0.1:5180/captcha-callback` 或线上域名），
 要固定成别的地址就设 `PIKPAK_CAPTCHA_REDIRECT_URI`。
 

@@ -12,7 +12,7 @@ import { OpenOutline } from '@vicons/ionicons5';
  *   2. 轮询 iframe 的 location.href（同源后即可读）
  * 都不行时退回「新窗口打开 + 手动粘贴」。
  */
-const props = defineProps<{ show: boolean; url: string }>();
+const props = defineProps<{ show: boolean; url: string; redirectUri?: string }>();
 const emit = defineEmits<{
   (event: 'update:show', value: boolean): void;
   (event: 'resolved', token: string): void;
@@ -21,6 +21,7 @@ const emit = defineEmits<{
 const frame = ref<HTMLIFrameElement | null>(null);
 const manual = ref('');
 const loading = ref(true);
+const waited = ref(0);
 let timer: number | undefined;
 
 function tokenFromUrl(raw: string): string {
@@ -64,9 +65,13 @@ function poll() {
 function start() {
   manual.value = '';
   loading.value = true;
+  waited.value = 0;
   window.addEventListener('message', onMessage);
   if (timer) window.clearInterval(timer);
-  timer = window.setInterval(poll, 600);
+  timer = window.setInterval(() => {
+    waited.value += 1;
+    poll();
+  }, 600);
 }
 
 function stop() {
@@ -115,6 +120,14 @@ onBeforeUnmount(stop);
       />
     </div>
 
+    <div v-if="props.redirectUri" class="redirect-hint pe-muted">
+      过完校验会回到：<code>{{ props.redirectUri }}</code>
+    </div>
+    <n-alert v-if="waited > 100" type="warning" :bordered="false" style="margin-top: 8px">
+      一直没收到回传？可能是校验页在 iframe 里被限制，或回跳地址指向了别的端口。
+      点左下角「在新窗口打开」完成，然后把地址里的 <code>captcha_token</code> 粘贴到下面。
+    </n-alert>
+
     <div class="manual">
       <n-input v-model:value="manual" size="small" placeholder="或手动粘贴 captcha_token" />
       <n-button size="small" type="primary" :disabled="!manual.trim()" @click="finish(manual.trim())">使用</n-button>
@@ -152,5 +165,11 @@ onBeforeUnmount(stop);
   display: flex;
   gap: 8px;
   margin-top: 10px;
+}
+
+.redirect-hint {
+  margin-top: 8px;
+  font-size: 12px;
+  word-break: break-all;
 }
 </style>

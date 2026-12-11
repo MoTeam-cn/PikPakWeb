@@ -162,7 +162,8 @@ export const ACTIONS = {
         throw new PikPakError('E_CAPTCHA_REQUIRED', {
           status: STATUS.CAPTCHA_FAILED,
           httpStatus: 400,
-          detail: captcha.url,
+          // 把回跳地址一起给出：用户能直接看到「过完校验会回到哪里」，排障不用猜
+          detail: { captcha_url: captcha.url, redirect_uri: resolveRedirectUri(cfg) },
           upstream: err.upstream,
         });
       }

@@ -33,6 +33,7 @@ const regionBlocked = ref(false);
 const diagnoseNote = ref('');
 const captchaFromCallback = ref(false);
 const captchaDialog = ref(false);
+const captchaRedirectUri = ref("");
 
 const CAPTCHA_KEY = 'pikpak-edge.captcha-token';
 
@@ -74,9 +75,11 @@ async function submitLogin() {
     loginError.value = err instanceof Error ? err.message : '登录失败';
     regionBlocked.value = false;
     if (err instanceof ApiError) {
-      if (err.code === 'E_CAPTCHA_REQUIRED' && typeof err.detail === 'string') {
-        captchaUrl.value = err.detail;
-        captchaDialog.value = true; // 直接开应用内弹窗，用户不用切窗口
+      if (err.code === 'E_CAPTCHA_REQUIRED' && err.detail) {
+        const detail = err.detail as { captcha_url?: string; redirect_uri?: string } | string;
+        captchaUrl.value = typeof detail === 'string' ? detail : detail.captcha_url || '';
+        captchaRedirectUri.value = typeof detail === 'string' ? '' : detail.redirect_uri || '';
+        if (captchaUrl.value) captchaDialog.value = true; // 直接开应用内弹窗，用户不用切窗口
       }
       // signin 返回 invalid_grant / AccessProhibited：上游按出口地区/风控拒绝，与请求体无关
       const upstreamText = String(err.detail ?? '') + (err.endpoint ?? '');
@@ -278,6 +281,7 @@ async function submitSignup() {
     <captcha-dialog
       v-model:show="captchaDialog"
       :url="captchaUrl"
+      :redirect-uri="captchaRedirectUri"
       @resolved="onCaptchaResolved"
     />
   </div>

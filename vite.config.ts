@@ -45,7 +45,11 @@ function edgeApiDev(): Plugin {
           if (method !== 'GET' && method !== 'HEAD' && chunks.length) {
             init.body = Buffer.concat(chunks);
           }
-          const request = new Request(new URL(url, 'http://127.0.0.1:5173'), init);
+          // 用真实 Host 构造 Request：核心会根据这个 origin 生成 captcha 回跳地址，
+          // 写死端口会让回跳地址指到别的端口（那里没有服务，token 就回不来）
+          const host = (req.headers['x-forwarded-host'] as string) || req.headers.host || '127.0.0.1:5180';
+          const proto = (req.headers['x-forwarded-proto'] as string) || 'http';
+          const request = new Request(new URL(url, proto + '://' + host), init);
           const env = { ...(process.env as Record<string, string>) } as Record<string, unknown>;
           if (proxyFetch) env.PIKPAK_FETCH = proxyFetch;
           const response = await handlePikPakRequest(request, env);
