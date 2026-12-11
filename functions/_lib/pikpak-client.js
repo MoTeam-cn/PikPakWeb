@@ -142,6 +142,13 @@ export function resolveConfig(env) {
     // legacy：与 PikPakWeb 的 PHP 请求逐字段一致（默认，最忠实）
     // strict：alist 形态（signin 带 client_secret、全程带 x-device-id），为刷新链路准备
     authMode: String(e.PIKPAK_AUTH_MODE || 'legacy') === 'strict' ? 'strict' : 'legacy',
+    // 上游对 signin 的 captcha 要求 meta 键为 username（用 email 会被直接指出 key 不匹配，已实测）
+    // email      -> 与 PikPakWeb 完全一致的旧写法
+    // username   -> 上游明确要求的写法（默认）
+    // both       -> 两个键都带上
+    captchaMeta: ['email', 'both'].includes(String(e.PIKPAK_CAPTCHA_META || '')) ? String(e.PIKPAK_CAPTCHA_META) : 'username',
+    // 人工过校验后的回跳地址；留空则用当前站点 origin + /captcha-callback
+    captchaRedirectUri: e.PIKPAK_CAPTCHA_REDIRECT_URI || '',
     fetchImpl: e.PIKPAK_FETCH || globalThis.fetch.bind(globalThis),
   };
 }

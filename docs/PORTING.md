@@ -140,7 +140,53 @@ curl -s -X POST http://127.0.0.1:5180/api/rpc -H 'content-type: application/json
 > 说明：以上对齐依据是 alist/OpenList 的公开实现与真实上游返回，**没有用真实账号验证刷新成功**（我这边没有凭据）。
 > 如果刷新仍然失败，前端行为是清会话 + 回登录页，不会卡死；这也是 alist 处理 4126 的方式（重新登录）。
 
-## 五、本期未移植（留给二期）
+## 五、登录到底是哪几个请求
+
+`auth.login` 只打两次上游，没有别的：
+
+```
+1) POST https://user.mypikpak.com/v1/shield/captcha/init
+   { device_id: "0", client_id, action: "POST:/v1/auth/signin",
+     meta: { username: "<邮箱>" }, redirect_uri: "<站点>/captcha-callback" }
+   -> { captcha_token, expires_in, url? }
+
+2) POST https://user.mypikpak.com/v1/auth/signin
+   header: X-Captcha-Token: <captcha_token>
+   { client_id, username, password }
+   -> { access_token, refresh_token, expires_in, sub }
+```
+
+再补一次 `GET /v1/user/me` 取头像昵称。这就是全部。PikPakWeb 的 `Login.php` 也是这两步，字段一模一样
+（这正是我用同一枚真实 captcha_token 对比过、响应逐字符一致的部分）。
+
+### 那为什么「PikPakWeb 没遇到，你这边遇到了」
+
+因为它压根没有处理这道闸门的代码。上游在风控评分高的时候，会要求**人工过腾讯验证码**：
+`captcha/init` 的响应里带 `url`（`...txCaptcha.html?...&event=signin_check`），
+此时 signin 一定回 `captcha_invalid` + `meta:{key:"result" value:"review"}`。
+`Login.php` 只读 `captcha_token` 字段、不看 `url`，所以它在这一步只会吐出 `Status: 7 登录失败`——
+看起来"没遇到验证码"，其实是遇到了也没报出来。
+
+**触发条件取决于出口 IP 的信誉，不是代码。** 实测同一台机器：
+
+| 出口 | 上游判定 | 结果 |
+|---|---|---|
+| 直连（成都电信 171.221.38.122） | `countryCode=CN` | `invalid_grant: AccessProhibited`（地区直接拒） |
+| 经 10808 SOCKS5（Los Angeles 216.36.89.7） | `countryCode=US` | 地区通过 → 进入 `result:review` 验证码闸门 |
+
+pikpak.kinh.cc 跑在境外服务器上，出口信誉好，所以它的访客既不被地区拒，也很少被要求过验证码。
+
+### 两个由此查出来的真实接口差异
+
+1. **captcha 的 meta 键**：`POST:/v1/auth/signin` 要求 `meta: { username }`。
+   用 PikPakWeb 的 `{ email }` 会被上游在 signin 阶段直接指出
+   `meta.username expect xxx@yyy, but got map[email:xxx@yyy]`。
+   现在默认走 `username`，可用 `PIKPAK_CAPTCHA_META=email|both` 切回旧写法。
+2. **必须给 `redirect_uri`**：不给的话，一旦被要求人工校验，验证码页过完就无处回传 token
+   （`url` 里 `redirect_uri` 为空），等于死路。现在默认回跳到 `<当前站点>/captcha-callback`，
+   该页自动收下 `captcha_token` 并存进 localStorage，登录页自动填入 —— 用户只需要"点开校验页 → 过校验 → 回登录页点登录"。
+
+## 六、本期未移植（留给二期）
 
 - 文件上传（分片 `UPLOAD_TYPE_RESUMABLE` 全流程）
 - 手机号验证码登录 / 注册（需图形验证码交互）

@@ -53,6 +53,18 @@ npm run proxy:check socks5h://127.0.0.1:10808
 
 生产环境部署到境外边缘节点（Cloudflare Pages / EdgeOne Makers）时，出网本身就在境外，无需代理。
 
+### 上游要求人机校验（`E_CAPTCHA_REQUIRED`）怎么办
+
+这是 PikPak 的反机器人闸门，按出口 IP 信誉触发，不是接口写错。流程已自动化：
+
+1. 登录页报 `E_CAPTCHA_REQUIRED` 时会显示「打开人机校验页」；
+2. 在新标签页过完腾讯验证码；
+3. 页面按 `redirect_uri` 跳到本站 `/captcha-callback`，自动收下 `captcha_token` 存进 localStorage；
+4. 回登录页，token 已自动填入，直接点登录。
+
+回跳地址默认取当前站点 origin（`http://127.0.0.1:5180/captcha-callback` 或线上域名），
+要固定成别的地址就设 `PIKPAK_CAPTCHA_REDIRECT_URI`。
+
 `/api/*` 由 `vite.config.ts` 内的插件直接转给 `edge-core/pikpak-core.js`，与线上同一份代码。
 改 `edge-core/` 里的文件会触发 dev server 重启。
 

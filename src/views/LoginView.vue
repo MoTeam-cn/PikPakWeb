@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { reactive, ref } from 'vue';
+import { onMounted, reactive, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
   NAlert,
@@ -30,6 +30,22 @@ const captchaUrl = ref('');
 const captchaToken = ref('');
 const regionBlocked = ref(false);
 const diagnoseNote = ref('');
+const captchaFromCallback = ref(false);
+
+const CAPTCHA_KEY = 'pikpak-edge.captcha-token';
+
+onMounted(() => {
+  try {
+    const saved = localStorage.getItem(CAPTCHA_KEY);
+    if (saved) {
+      captchaToken.value = saved;
+      captchaFromCallback.value = true;
+      localStorage.removeItem(CAPTCHA_KEY);
+    }
+  } catch {
+    /* 忽略 */
+  }
+});
 
 const step = ref(0);
 const reg = reactive({ email: '', code: '', password: '', verificationId: '', verificationToken: '' });
@@ -166,6 +182,9 @@ async function submitSignup() {
                 @keyup.enter="submitLogin"
               />
             </n-form-item>
+            <n-alert v-if="captchaFromCallback" type="success" :bordered="false" style="margin-bottom: 12px">
+              人机校验已通过，captcha_token 已自动填入，直接点登录即可。
+            </n-alert>
             <n-alert v-if="loginError" type="error" :bordered="false" style="margin-bottom: 12px">
               <div>{{ loginError }}</div>
               <div v-if="regionBlocked" style="margin-top: 8px; line-height: 1.7">
@@ -182,7 +201,8 @@ async function submitSignup() {
                   打开人机校验页
                 </n-button>
                 <div class="pe-muted" style="margin-top: 6px">
-                  通过校验后把页面地址里的 captcha_token 参数填到下面再登录。
+                  在新标签页过完校验后会自动跳回本站 <code>/captcha-callback</code> 并带上 token，
+                  再回登录页即可直接登录（也可以手动把地址里的 captcha_token 贴到下面）。
                 </div>
                 <n-input v-model:value="captchaToken" size="small" placeholder="captcha_token（可留空）" style="margin-top: 6px" />
               </div>

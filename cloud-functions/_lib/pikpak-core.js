@@ -63,8 +63,26 @@ function user(cfg, options) {
  * 参数形态对齐 alist 的 pikpak driver：真实 device_id、redirect_uri、上一枚 captcha_token。
  * 返回 url 时表示上游要求人工过验证（风控），调用方应把它透出给前端。
  */
+/** 按上游要求把邮箱映射成 captcha 的 meta（signin 要 username，注册/验证码要 email） */
+function buildCaptchaMeta(mode, kind, email) {
+  if (kind === 'signin') {
+    if (mode === 'email') return { email };
+    if (mode === 'both') return { username: email, email };
+    return { username: email };
+  }
+  return { email };
+}
+
+/** 人工过校验后能拿回 captcha_token 的回跳地址 */
+function resolveRedirectUri(cfg) {
+  if (cfg.captchaRedirectUri) return cfg.captchaRedirectUri;
+  if (cfg.origin) return cfg.origin.replace(/\/$/, '') + '/captcha-callback';
+  return 'xlaccsdk01://xbase.cloud/callback?state=harbor';
+}
+
 async function obtainCaptchaToken(cfg, action, meta, deviceId) {
   const strict = cfg.authMode === 'strict';
+  const redirectUri = resolveRedirectUri(cfg);
   const body = strict
     ? {
         captcha_token: '',
@@ -72,10 +90,11 @@ async function obtainCaptchaToken(cfg, action, meta, deviceId) {
         device_id: deviceId || cfg.deviceId || '0',
         action,
         meta,
-        redirect_uri: 'xlaccsdk01://xbase.cloud/callback?state=harbor',
+        redirect_uri: redirectUri,
       }
-    : // legacy：与 PikPakWeb 的 GetVerifiedCode.php / Login.php 一致
-      { device_id: '0', client_id: cfg.clientId, action, meta };
+    : // legacy：与 PikPakWeb 的 GetVerifiedCode.php / Login.php 一致，
+      // 唯一新增的是 redirect_uri —— 没有它，一旦上游要求人工校验就再也拿不回 captcha_token
+      { device_id: '0', client_id: cfg.clientId, action, meta, redirect_uri: redirectUri };
   const data = await user(cfg, { path: '/v1/shield/captcha/init', method: 'POST', body });
   if (!data.captcha_token) {
     throw new PikPakError('E_CAPTCHA', { status: STATUS.CAPTCHA_FAILED, httpStatus: 400, detail: data.url || null });
@@ -106,7 +125,12 @@ export const ACTIONS = {
     // 上游风控要求人工过校验时，允许前端把拿到的 captcha_token 回填，跳过 init
     const captcha = params.captcha_token
       ? { token: String(params.captcha_token), url: '' }
-      : await obtainCaptchaToken(localCfg, 'POST:/v1/auth/signin', { email: username }, deviceId);
+      : await obtainCaptchaToken(
+          localCfg,
+          'POST:/v1/auth/signin',
+          buildCaptchaMeta(cfg.captchaMeta, 'signin', username),
+          deviceId,
+        );
 
     let token;
     try {
@@ -194,7 +218,12 @@ export const ACTIONS = {
   /** 注册第一步：发送邮箱验证码 */
   'auth.verification.send': async (cfg, params) => {
     const email = requireParam(params, 'email');
-    const captcha = await obtainCaptchaToken(cfg, 'POST:/v1/auth/verification', { email }, cfg.deviceId);
+    const captcha = await obtainCaptchaToken(
+      cfg,
+      'POST:/v1/auth/verification',
+      buildCaptchaMeta(cfg.captchaMeta, 'verify', email),
+      cfg.deviceId,
+    );
     const data = await user(cfg, {
       path: '/v1/auth/verification',
       method: 'POST',
@@ -230,7 +259,12 @@ export const ACTIONS = {
     const email = requireParam(params, 'email');
     const password = requireParam(params, 'password');
     const verificationToken = requireParam(params, 'verification_token');
-    const captcha = await obtainCaptchaToken(cfg, 'POST:/v1/auth/signup', { email }, cfg.deviceId);
+    const captcha = await obtainCaptchaToken(
+      cfg,
+      'POST:/v1/auth/signup',
+      buildCaptchaMeta(cfg.captchaMeta, 'signup', email),
+      cfg.deviceId,
+    );
     const data = await user(cfg, {
       path: '/v1/auth/signup',
       method: 'POST',
@@ -265,7 +299,7 @@ export const ACTIONS = {
     const captcha = await obtainCaptchaToken(
       Object.assign({}, cfg, { deviceId: ctx.deviceId || cfg.deviceId || '0' }),
       'POST:/v1/auth/signin',
-      { email },
+      buildCaptchaMeta(cfg.captchaMeta, 'signin', email),
       ctx.deviceId || cfg.deviceId || '0',
     );
     let country = null;
@@ -280,6 +314,8 @@ export const ACTIONS = {
     return {
       client_id: cfg.clientId,
       auth_mode: cfg.authMode,
+      captcha_meta: cfg.captchaMeta,
+      captcha_redirect_uri: resolveRedirectUri(cfg),
       captcha_token: Boolean(captcha.token),
       human_captcha_required: Boolean(captcha.url),
       country_code: country,
@@ -670,6 +706,7 @@ export async function handlePikPakRequest(request, env) {
       };
       // device_id 与会话绑定：带上就把所有上游请求都挂在同一设备下
       cfg.deviceId = ctx.deviceId;
+      cfg.origin = url.origin;
       const data = await handler(cfg, params, ctx);
       const res = ok({ action, ...(data && typeof data === 'object' && !Array.isArray(data) ? data : { result: data }) });
       for (const key of Object.keys(CORS_HEADERS)) res.headers.set(key, CORS_HEADERS[key]);

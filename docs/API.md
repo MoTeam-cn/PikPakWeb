@@ -101,7 +101,7 @@ x-device-id: <device_id>              // 登录返回后必须一直带，PikPak
 | `vip.products` | `body` | 上游原始商品结构 |
 | `vip.activate` | `activation_code` | `activated` |
 | `invite.info` | — | 上游原始邀请结构（`add_days` 等） |
-| `system.diagnose` | 可选 `email` | `auth_mode`, `country_code`, `human_captcha_required`, `captcha_event`, `note`（不需要令牌，不碰账号数据） |
+| `system.diagnose` | 可选 `email` | `auth_mode`, `captcha_meta`, `captcha_redirect_uri`, `country_code`, `human_captcha_required`, `captcha_event`, `note`（不需要令牌，不碰账号数据） |
 
 ## 错误码
 
@@ -118,7 +118,7 @@ x-device-id: <device_id>              // 登录返回后必须一直带，PikPak
 | `E_VERIFY_CODE_WRONG` | 400 | 验证码错误 |
 | `E_VERIFY_FAILED` | 400 | 验证码校验失败 |
 | `E_REFRESH_REJECTED` | 401 | 刷新令牌被拒（`invalid_grant` / `AccessProhibited`），需重新登录 |
-| `E_CAPTCHA_REQUIRED` | 400 | 上游要求人工过人机校验，`error.detail` 是校验页地址 |
+| `E_CAPTCHA_REQUIRED` | 400 | 上游要求人工过人机校验，`error.detail` 是校验页地址；过完后回跳 `/captcha-callback` 自动回填 token |
 | `E_NOT_ALLOWED` / `E_FORBIDDEN` | 403 | 代理目标不在白名单 / 代理被关闭 |
 | `E_FILE_NOT_FOUND` | 404 | 秒传时上游找不到同 hash 文件 |
 | `E_OFFLINE_FAILED` / `E_OFFLINE_DELETE_FAILED` | 502 | 离线任务失败 |

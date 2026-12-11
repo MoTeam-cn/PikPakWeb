@@ -10,6 +10,12 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '登录', public: true },
   },
   {
+    path: '/captcha-callback',
+    name: 'captcha-callback',
+    component: () => import('@/views/CaptchaCallbackView.vue'),
+    meta: { title: '人机校验回调', public: true },
+  },
+  {
     path: '/',
     component: AppShell,
     children: [
