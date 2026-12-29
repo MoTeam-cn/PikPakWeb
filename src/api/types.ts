@@ -17,6 +17,40 @@ export interface Session {
   user: UserProfile | null;
 }
 
+/** file.detail 中 links 映射里的链接对象（旧数据可能是字符串） */
+export interface PikPakLinkInfo {
+  url?: string;
+  token?: string;
+  expire?: string;
+}
+
+export interface PikPakMediaVideo {
+  width?: number;
+  height?: number;
+  duration?: number;
+  bit_rate?: number;
+  frame_rate?: number;
+  video_codec?: string;
+  audio_codec?: string;
+  video_type?: string;
+  hdr_type?: string;
+}
+
+/** file.detail 的 medias[]：同一视频的多个画质/编码器版本，link 为对象（旧数据可能是字符串） */
+export interface PikPakMedia {
+  media_id?: string;
+  media_name?: string;
+  category?: string;
+  is_default?: boolean;
+  is_origin?: boolean;
+  is_visible?: boolean;
+  priority?: number;
+  need_more_quota?: boolean;
+  resolution_name?: string;
+  link?: string | PikPakLinkInfo | null;
+  video?: PikPakMediaVideo;
+}
+
 export interface PikPakFile {
   id: string;
   name: string;
@@ -34,7 +68,8 @@ export interface PikPakFile {
   progress?: number;
   web_content_link?: string;
   thumbnail?: { url?: string; size?: string } | null;
-  medias?: Array<{ link: string; category?: string; is_default?: boolean }>;
+  medias?: PikPakMedia[];
+  links?: Record<string, PikPakLinkInfo> | null;
   starred?: boolean;
 }
 

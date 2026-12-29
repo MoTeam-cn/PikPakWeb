@@ -5,7 +5,7 @@ import { NAlert, NButton, NCheckbox, NInput, NInputNumber, NModal, NRadioButton,
 import { api, streamUrl } from '@/api/client';
 import type { PikPakFile } from '@/api/types';
 import { useUiStore, type DownloaderKey } from '@/stores/ui';
-import { pickLink } from '@/utils/links';
+import { pickDownloadLink, pickLink } from '@/utils/links';
 import { formatBytes, isFolder } from '@/utils/format';
 import { absoluteLink } from '@/utils/preview';
 import { copyText } from '@/utils/download';
@@ -48,6 +48,8 @@ interface BatchEntry {
   size: number;
   file: PikPakFile;
   link: string;
+  /** 选中的 medias 画质/编码器说明（如 Original · 1080p · H.264）；非 medias 时为空 */
+  mediaLabel: string;
   state: 'ok' | 'error';
   error: string;
   sendState?: SendState;
@@ -151,6 +153,7 @@ function makeEntry(file: PikPakFile, path: string): BatchEntry {
     size: Number(file.size || 0),
     file,
     link: '',
+    mediaLabel: '',
     state: 'ok',
     error: '',
   };
@@ -209,13 +212,22 @@ async function resolveLinks(seq: number): Promise<void> {
       if (seq !== runSeq) return;
       const entry = entries.value[cursor++];
       try {
-        let link = entry.link || pickLink(entry.file);
-        if (!link) {
-          const detail = await api.fileDetail(entry.id);
-          link = pickLink(detail);
+        // 发送/下载优先用 file.detail 的 medias：原画优先，再按画质与编码器挑最优版本。
+        // web_content_link 可能是限速的预览链，只在没有 medias / links 时兜底。
+        let picked = pickDownloadLink(entry.file);
+        if (!picked || picked.source !== 'medias') {
+          try {
+            const detail = await api.fileDetail(entry.id);
+            picked = pickDownloadLink(detail) || picked;
+          } catch (err) {
+            // 详情失败时退回列表里已有的链接，不把整条判失败
+            if (!picked) throw err;
+          }
         }
+        const link = picked?.url || pickLink(entry.file);
         if (link) {
           entry.link = absoluteLink(link);
+          entry.mediaLabel = picked?.source === 'medias' ? picked.label : '';
           entry.state = 'ok';
           entry.error = '';
         } else {
@@ -258,6 +270,8 @@ function prepareEntries(list: BatchEntry[]) {
   for (const entry of list) {
     entry.state = 'ok';
     entry.error = '';
+    entry.link = '';
+    entry.mediaLabel = '';
     entry.sendState = undefined;
     entry.sendError = undefined;
   }
@@ -784,6 +798,7 @@ function goSettings() {
               <div class="bt-row-name" :title="entry.path">{{ entry.path }}</div>
               <div class="bt-row-meta">
                 <span class="mono">{{ formatBytes(entry.size) }}</span>
+                <span v-if="entry.mediaLabel" class="bt-media" :title="'已选媒体：' + entry.mediaLabel">{{ entry.mediaLabel }}</span>
                 <span v-if="entry.state === 'error'" class="bt-err" :title="entry.error">{{ entry.error }}</span>
                 <span
                   v-else-if="entry.sendState"
@@ -807,6 +822,9 @@ function goSettings() {
           <p>
             <b>IDM：</b>点「导出 IDM 列表」得到 idm-links.txt 后，在 IDM 打开 任务 → 导入 → 从文本文件导入…，
             选择该文件即可；也可以「复制链接」后用 任务 → 从剪贴板中添加批量下载。
+          </p>
+          <p>
+            <b>选链：</b>「获取链接」会逐个读取文件详情，优先使用 medias 里最优的媒体链接（原画优先，其次分辨率 / 码率，编码器偏好 H.264 → HEVC → AV1 → VP9）；没有 medias 时退回 links / web_content_link。
           </p>
           <p>
             <b>Gopeed / aria2 / Motrix：</b>点上方「下载器配置」即可填接口地址 / Token / 保存根目录（也可去
@@ -1177,6 +1195,16 @@ function goSettings() {
 
 .bt-row-meta .mono {
   flex: none;
+}
+
+.bt-media {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--app-hover);
+  color: var(--app-text-2);
+  line-height: 1.6;
+  white-space: nowrap;
 }
 
 .bt-err {
