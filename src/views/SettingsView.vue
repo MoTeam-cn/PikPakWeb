@@ -283,7 +283,7 @@ onMounted(async () => {
           </div>
           <p class="dl-result">
             当前站点 PikPak API UA：{{ healthInfo?.user_agent || '读取中…' }}。留空时发送会自动带上这个 UA（aria2/Motrix 写 user-agent，Gopeed 写 req.extra.header）。
-            线程数写入 Gopeed connections、aria2/Motrix split + max-connection-per-server。
+            线程数写入 Gopeed connections、aria2/Motrix split + max-connection-per-server；发送前会先探测下载器支持的参数，不支持的选项自动跳过。
           </p>
         </div>
 

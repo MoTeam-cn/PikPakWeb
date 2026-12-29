@@ -11,11 +11,10 @@ import { absoluteLink } from '@/utils/preview';
 import { copyText } from '@/utils/download';
 import {
   DOWNLOADER_LABELS,
-  aria2DownloadDir,
   buildLinkList,
   downloadTextFile,
   fetchPikPakUserAgent,
-  gopeedDownloadDir,
+  probeDownloader,
   sendTaskToDownloader,
   testDownloader,
   threadCountOf,
@@ -538,21 +537,27 @@ async function sendTo(key: DownloaderKey) {
     if (autoUa) config = { ...config, userAgent: autoUa };
   }
 
-  // 保留目录结构时：aria2/Motrix 的 out 只能是单个普通文件名，子目录要用绝对 dir 承载。
-  // 没填保存根目录就读取下载器的默认下载目录（Gopeed: /api/v1/config；aria2/Motrix: aria2.getGlobalOption）。
-  if (preservePath.value && !config.dir && ready.some((entry) => entry.path.includes('/'))) {
-    try {
-      const root = key === 'gopeed' ? await gopeedDownloadDir(config) : await aria2DownloadDir(key, config);
-      config = { ...config, dir: root };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      sending.value = false;
-      showConfig.value = true;
-      for (const entry of ready) entry.sendState = undefined;
-      sendSummary.value = '读取 ' + DOWNLOADER_LABELS[key] + ' 默认下载目录失败：' + msg;
-      message.error('读取 ' + DOWNLOADER_LABELS[key] + ' 默认下载目录失败：' + msg);
-      return;
+  // 发送前先探测下载器当前支持的参数，只发送它支持的选项：
+  // aria2/Motrix → aria2.getGlobalOption 的键名 + 默认 dir；Gopeed → /api/v1/config 的 protocolConfig.http 字段名。
+  try {
+    const probe = await probeDownloader(key, config);
+    if (probe.optionNames) config = { ...config, supportedOptions: probe.optionNames };
+    // 保留目录结构时：aria2/Motrix 的 out 只能是单个普通文件名，子目录要用绝对 dir 承载。
+    // 没填保存根目录就用探测到的默认下载目录。
+    if (preservePath.value && !config.dir && ready.some((entry) => entry.path.includes('/'))) {
+      if (!probe.defaultDir) {
+        throw new Error(DOWNLOADER_LABELS[key] + ' 未返回默认下载目录，请在下载器配置里填写「保存根目录」');
+      }
+      config = { ...config, dir: probe.defaultDir };
     }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    sending.value = false;
+    showConfig.value = true;
+    for (const entry of ready) entry.sendState = undefined;
+    sendSummary.value = '读取 ' + DOWNLOADER_LABELS[key] + ' 配置失败：' + msg;
+    message.error('读取 ' + DOWNLOADER_LABELS[key] + ' 配置失败：' + msg);
+    return;
   }
 
   let success = 0;
@@ -701,7 +706,7 @@ function goSettings() {
           <span class="bt-cfg-save">修改自动保存在本浏览器</span>
         </div>
         <p class="bt-cfg-hint">{{ cfgHint }}</p>
-        <p class="bt-cfg-hint">当前站点 PikPak API UA：{{ siteUa || '读取中…' }}。下载 UA 留空时，发送会自动带上这个 UA（Gopeed 写 req.extra.header，aria2/Motrix 写 user-agent）。下载线程数会写进 Gopeed connections、aria2/Motrix split + max-connection-per-server。</p>
+        <p class="bt-cfg-hint">当前站点 PikPak API UA：{{ siteUa || '读取中…' }}。下载 UA 留空时，发送会自动带上这个 UA（Gopeed 写 req.extra.header，aria2/Motrix 写 user-agent）。下载线程数会写进 Gopeed connections、aria2/Motrix split + max-connection-per-server。发送前会先探测下载器支持的参数（aria2/Motrix：aria2.getGlobalOption；Gopeed：/api/v1/config 的 protocolConfig.http），不支持或已失效的选项会自动跳过。</p>
         <p class="bt-cfg-hint">地址不限于本机：可填局域网或公网地址（由当前浏览器直接访问；HTTPS 页面访问公网 http 地址会被浏览器拦截）。</p>
       </div>
 
