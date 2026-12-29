@@ -43,6 +43,7 @@ const userMenu = computed<Array<DropdownOption | DropdownGroupOption>>(() => {
     { label: '添加账号', key: 'add-account' },
     { label: '账号管理', key: 'accounts' },
     { label: '设置', key: 'settings' },
+    { label: '下载器配置', key: 'settings-downloaders' },
     { type: 'divider', key: 'd1' },
     { label: entries.length > 1 ? '退出当前账号' : '退出登录', key: 'logout' },
   ];
@@ -102,6 +103,10 @@ async function onUserMenu(key: string) {
   }
   if (key === 'add-account') {
     void router.push({ name: 'login', query: { add: '1', redirect: route.fullPath } });
+    return;
+  }
+  if (key === 'settings-downloaders') {
+    void router.push({ name: 'settings', query: { focus: 'downloaders' } });
     return;
   }
   void router.push({ name: key });

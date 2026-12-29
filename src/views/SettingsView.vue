@@ -42,9 +42,9 @@ const testState = ref<Record<DownloaderKey, TestState>>({
 
 function downloaderConfig(key: DownloaderKey) {
   const config = ui.downloaders;
-  if (key === 'gopeed') return { url: config.gopeedUrl, token: config.gopeedToken };
-  if (key === 'aria2') return { url: config.aria2Url, token: config.aria2Secret };
-  return { url: config.motrixUrl, token: config.motrixSecret };
+  if (key === 'gopeed') return { url: config.gopeedUrl, token: config.gopeedToken, dir: config.gopeedDir };
+  if (key === 'aria2') return { url: config.aria2Url, token: config.aria2Secret, dir: config.aria2Dir };
+  return { url: config.motrixUrl, token: config.motrixSecret, dir: config.motrixDir };
 }
 
 async function testOne(key: DownloaderKey) {
@@ -167,7 +167,7 @@ onMounted(async () => {
       <section id="downloaders" class="section">
         <header class="section-head">
           <h3>下载器</h3>
-          <span class="section-desc">批量发送直链到本机下载器；浏览器直接调用它们的本地 HTTP 接口，不经过本站服务器</span>
+          <span class="section-desc">批量发送直链到下载器（本机、局域网或公网地址均可）；浏览器直接调用它们的 HTTP 接口，不经过本站服务器</span>
           <n-button size="tiny" quaternary @click="ui.resetDownloaders()">恢复默认地址</n-button>
         </header>
 
@@ -185,6 +185,12 @@ onMounted(async () => {
               show-password-on="click"
               placeholder="API Token（可留空）"
               class="dl-input-token"
+            />
+            <n-input
+              v-model:value="ui.downloaders.gopeedDir"
+              size="small"
+              placeholder="保存根目录（可选；留空自动读取默认下载目录）"
+              class="dl-input-dir"
             />
             <n-button size="small" :loading="testState.gopeed.loading" @click="testOne('gopeed')">测试连接</n-button>
           </div>
@@ -208,6 +214,7 @@ onMounted(async () => {
               placeholder="RPC 密钥 / secret（可留空）"
               class="dl-input-token"
             />
+            <n-input v-model:value="ui.downloaders.aria2Dir" size="small" placeholder="保存根目录 / dir（可选）" class="dl-input-dir" />
             <n-button size="small" :loading="testState.aria2.loading" @click="testOne('aria2')">测试连接</n-button>
           </div>
           <p v-if="testState.aria2.message" class="dl-result" :class="testState.aria2.ok ? 'is-ok' : 'is-bad'">
@@ -230,6 +237,7 @@ onMounted(async () => {
               placeholder="RPC 密钥 / secret（可留空）"
               class="dl-input-token"
             />
+            <n-input v-model:value="ui.downloaders.motrixDir" size="small" placeholder="保存根目录 / dir（可选）" class="dl-input-dir" />
             <n-button size="small" :loading="testState.motrix.loading" @click="testOne('motrix')">测试连接</n-button>
           </div>
           <p v-if="testState.motrix.message" class="dl-result" :class="testState.motrix.ok ? 'is-ok' : 'is-bad'">
@@ -238,10 +246,12 @@ onMounted(async () => {
         </div>
 
         <p class="section-note">
-          地址与密钥只保存在本机浏览器。Chrome 142+ 首次从 HTTPS 页面访问本机接口时会弹出「允许访问本地网络」的提示，请选允许；
-          若曾拒绝，请在地址栏左侧的网站设置里允许「本地网络 / Loopback network」。aria2 需要
-          <code>--rpc-allow-origin-all=true</code>；aria2 与 Motrix 不处理 OPTIONS 预检，页面已自动改用
+          地址与密钥只保存在本机浏览器。地址可以是本机、局域网或公网（例如 NAS 的 Gopeed / aria2）。
+          Chrome 142+ 首次从 HTTPS 页面访问本机或局域网接口时会弹出「允许访问本地网络」的提示，请选允许；
+          若曾拒绝，请在地址栏左侧的网站设置里允许「本地网络 / Loopback network」。HTTPS 页面访问公网 http 地址会被浏览器拦截。
+          aria2 需要 <code>--rpc-allow-origin-all=true</code>；aria2 与 Motrix 不处理 OPTIONS 预检，页面已自动改用
           <code>text/plain</code> 简单请求。Gopeed v2 已内置跨域。批量发送前可先点「测试连接」。
+          保存根目录用于「发送时保留目录结构」：Gopeed 留空会自动读取其默认下载目录；aria2 / Motrix 留空则用其默认 dir。
         </p>
       </section>
 
@@ -517,6 +527,11 @@ onMounted(async () => {
   max-width: 100%;
 }
 
+.dl-input-dir {
+  width: 300px;
+  max-width: 100%;
+}
+
 .dl-result {
   margin: 6px 0 0;
   font-size: 11.5px;
@@ -564,7 +579,8 @@ onMounted(async () => {
   }
 
   .dl-input-url,
-  .dl-input-token {
+  .dl-input-token,
+  .dl-input-dir {
     width: 100%;
   }
 }

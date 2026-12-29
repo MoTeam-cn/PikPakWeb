@@ -14,11 +14,15 @@ import type { DownloaderKey } from '@/stores/ui';
 export interface DownloaderTask {
   url: string;
   name: string;
+  /** 相对路径（含文件名），用于「保留目录结构」；不传时按 name 平铺 */
+  path?: string;
 }
 
 export interface DownloaderConfig {
   url: string;
   token: string;
+  /** 保存根目录（可选）：Gopeed 用于拼 opts.path；aria2/Motrix 作为 dir 传下去 */
+  dir?: string;
 }
 
 export const DOWNLOADER_LABELS: Record<DownloaderKey, string> = {
@@ -249,6 +253,28 @@ async function aria2Call(
   return payload.result;
 }
 
+/** 读取 Gopeed 当前配置里的默认下载目录（保留目录结构时用来拼绝对路径） */
+export async function gopeedDownloadDir(config: DownloaderConfig): Promise<string> {
+  const cfg = await gopeedRequest<{ downloadDir?: string } | null>(config, '/api/v1/config');
+  const dir = (cfg?.downloadDir || '').trim();
+  if (!dir) throw new Error('Gopeed 未返回默认下载目录，请在下载器配置里填写「保存根目录」');
+  return dir;
+}
+
+/** 相对路径取目录部分（入参用 / 分隔） */
+export function dirnameOf(path: string): string {
+  const normalized = path.replace(/\\/g, '/');
+  const i = normalized.lastIndexOf('/');
+  return i > 0 ? normalized.slice(0, i) : '';
+}
+
+/** 把相对目录拼到下载器所在机器的根目录上（根目录是 Windows 路径时用反斜杠） */
+export function joinFsPath(root: string, rel: string): string {
+  const sep = root.includes('\\') && !root.includes('/') ? '\\' : '/';
+  const base = root.replace(/[\\/]+$/, '');
+  return base + sep + rel.split('/').filter(Boolean).join(sep);
+}
+
 /** 测试连接：成功返回带版本号的描述，失败抛 Error */
 export async function testDownloader(key: DownloaderKey, config: DownloaderConfig): Promise<string> {
   const token = config.token.trim();
@@ -271,18 +297,31 @@ export async function sendTaskToDownloader(
 ): Promise<void> {
   if (!task.url) throw new Error('链接为空');
   const token = config.token.trim();
+  const relPath = (task.path || task.name || '').replace(/\\/g, '/').replace(/^\/+/, '');
+  const subDir = dirnameOf(relPath);
+  const rootDir = (config.dir || '').trim();
 
   if (key === 'gopeed') {
+    const opts: Record<string, unknown> = { name: task.name || relPath.split('/').pop() || 'download' };
+    if (subDir) {
+      if (!rootDir) throw new Error('Gopeed 保留目录结构需要保存根目录，请在下载器配置里填写「保存根目录」');
+      opts.path = joinFsPath(rootDir, subDir);
+      opts.skipAutoCategorize = true;
+    } else if (rootDir) {
+      opts.path = rootDir;
+      opts.skipAutoCategorize = true;
+    }
     await gopeedRequest(config, '/api/v1/tasks', {
       method: 'POST',
-      body: JSON.stringify({ req: { url: task.url }, opts: { name: task.name } }),
+      body: JSON.stringify({ req: { url: task.url }, opts }),
     });
     return;
   }
 
   const endpoint = aria2Endpoint(config.url);
   const options: Record<string, string> = {};
-  if (task.name) options.out = task.name;
+  if (relPath) options.out = relPath;
+  if (rootDir) options.dir = rootDir;
   await aria2Call(key, endpoint, token, 'aria2.addUri', [[task.url], options]);
 }
 

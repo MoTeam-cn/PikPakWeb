@@ -8,25 +8,32 @@ export type DownloadSource = 'proxy' | 'domain' | 'ip';
 
 const PREFS_KEY = 'pikpak-edge.prefs.v1';
 
-/** 外部下载器（浏览器直接调它们的本地 HTTP 接口） */
+/** 外部下载器：地址可以是本机、局域网或公网 HTTP(S) 接口（由浏览器直连） */
 export type DownloaderKey = 'gopeed' | 'aria2' | 'motrix';
 
 export interface DownloaderSettings {
   gopeedUrl: string;
   gopeedToken: string;
+  /** 保存根目录（可选）。Gopeed 留空时自动读取它的默认下载目录 */
+  gopeedDir: string;
   aria2Url: string;
   aria2Secret: string;
+  aria2Dir: string;
   motrixUrl: string;
   motrixSecret: string;
+  motrixDir: string;
 }
 
 export const DEFAULT_DOWNLOADERS: DownloaderSettings = {
   gopeedUrl: 'http://127.0.0.1:9999',
   gopeedToken: '',
+  gopeedDir: '',
   aria2Url: 'http://127.0.0.1:6800/jsonrpc',
   aria2Secret: '',
+  aria2Dir: '',
   motrixUrl: 'http://127.0.0.1:16800/jsonrpc',
   motrixSecret: '',
+  motrixDir: '',
 };
 
 interface Prefs {

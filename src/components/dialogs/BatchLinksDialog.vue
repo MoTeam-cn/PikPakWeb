@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import { NAlert, NButton, NModal, NRadioButton, NRadioGroup, NSpin, useMessage } from 'naive-ui';
+import { NAlert, NButton, NCheckbox, NInput, NModal, NRadioButton, NRadioGroup, NSpin, useMessage } from 'naive-ui';
 import { api, streamUrl } from '@/api/client';
 import type { PikPakFile } from '@/api/types';
 import { useUiStore, type DownloaderKey } from '@/stores/ui';
@@ -13,7 +13,9 @@ import {
   DOWNLOADER_LABELS,
   buildLinkList,
   downloadTextFile,
+  gopeedDownloadDir,
   sendTaskToDownloader,
+  testDownloader,
   type DownloaderConfig,
   type DownloaderTask,
 } from '@/utils/downloaders';
@@ -32,13 +34,15 @@ const message = useMessage();
 const ui = useUiStore();
 
 type LinkMode = 'direct' | 'proxy';
-type RecordStage = 'scanning' | 'resolving' | 'ready';
+type RecordStage = 'scanning' | 'filter' | 'resolving' | 'ready';
 type SendState = 'pending' | 'ok' | 'error';
 
 interface BatchEntry {
   id: string;
   name: string;
   path: string;
+  /** 小写扩展名；空串表示无后缀 */
+  ext: string;
   size: number;
   file: PikPakFile;
   link: string;
@@ -52,8 +56,15 @@ const MAX_FILES = 1000;
 const RESOLVE_CONCURRENCY = 4;
 const SEND_CONCURRENCY = 3;
 
+const CFG_KEYS: DownloaderKey[] = ['gopeed', 'aria2', 'motrix'];
+
 const stage = ref<RecordStage>('scanning');
+/** 扫描得到的全部文件（扩展名筛选的来源） */
+const allEntries = ref<BatchEntry[]>([]);
+/** 当前实际要解析 / 已解析的文件（按扩展名筛选后的子集） */
 const entries = ref<BatchEntry[]>([]);
+const selectedExts = ref<string[]>([]);
+const preservePath = ref(true);
 const topError = ref('');
 const scanText = ref('');
 const resolvedCount = ref(0);
@@ -64,14 +75,51 @@ const sending = ref(false);
 const activeTarget = ref<DownloaderKey | null>(null);
 const sendSummary = ref('');
 
+/** 对话框内的下载器配置面板 */
+const showConfig = ref(false);
+const cfgTarget = ref<DownloaderKey>('gopeed');
+const cfgTestLoading = ref(false);
+const cfgTestOk = ref(false);
+const cfgTestMsg = ref('');
+
 /** 每次打开/关闭都会自增，异步流程发现序号变了就静默退出 */
 let runSeq = 0;
 
-const busy = computed(() => stage.value !== 'ready');
-const readyEntries = computed(() => entries.value.filter((entry) => entry.state === 'ok' && entry.link));
+const busy = computed(() => stage.value === 'scanning' || stage.value === 'resolving');
+const readyEntries = computed(() =>
+  stage.value === 'ready' ? entries.value.filter((entry) => entry.state === 'ok' && entry.link) : [],
+);
 const okCount = computed(() => entries.value.filter((entry) => entry.state === 'ok').length);
 const failedCount = computed(() => entries.value.length - okCount.value);
 const targetLabel = computed(() => (activeTarget.value ? DOWNLOADER_LABELS[activeTarget.value] : ''));
+
+interface ExtOption {
+  ext: string;
+  label: string;
+  count: number;
+}
+
+const extOptions = computed<ExtOption[]>(() => {
+  const counts = new Map<string, number>();
+  for (const entry of allEntries.value) counts.set(entry.ext, (counts.get(entry.ext) || 0) + 1);
+  return Array.from(counts.entries())
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([ext, count]) => ({ ext, label: ext ? '.' + ext : '无后缀', count }));
+});
+
+const filteredCount = computed(() =>
+  allEntries.value.filter((entry) => selectedExts.value.includes(entry.ext)).length,
+);
+
+function extOf(name: string): string {
+  const i = name.lastIndexOf('.');
+  if (i <= 0 || i === name.length - 1) return '';
+  return name.slice(i + 1).toLowerCase();
+}
+
+function extLabel(ext: string): string {
+  return ext ? '.' + ext : '无后缀';
+}
 
 const percentage = computed(() => {
   if (stage.value === 'ready') return 100;
@@ -96,6 +144,7 @@ function makeEntry(file: PikPakFile, path: string): BatchEntry {
     id: file.id,
     name: file.name,
     path,
+    ext: extOf(file.name),
     size: Number(file.size || 0),
     file,
     link: '',
@@ -157,7 +206,7 @@ async function resolveLinks(seq: number): Promise<void> {
       if (seq !== runSeq) return;
       const entry = entries.value[cursor++];
       try {
-        let link = pickLink(entry.file);
+        let link = entry.link || pickLink(entry.file);
         if (!link) {
           const detail = await api.fileDetail(entry.id);
           link = pickLink(detail);
@@ -181,17 +230,82 @@ async function resolveLinks(seq: number): Promise<void> {
   await Promise.all(workers);
 }
 
+function resetExtFilter() {
+  selectedExts.value = extOptions.value.map((option) => option.ext);
+}
+
+function setExtChecked(ext: string, checked: boolean) {
+  if (checked) {
+    if (!selectedExts.value.includes(ext)) selectedExts.value = selectedExts.value.concat(ext);
+  } else {
+    selectedExts.value = selectedExts.value.filter((value) => value !== ext);
+  }
+}
+
+function selectAllExts() {
+  selectedExts.value = extOptions.value.map((option) => option.ext);
+}
+
+function clearExts() {
+  selectedExts.value = [];
+}
+
+function prepareEntries(list: BatchEntry[]) {
+  entries.value = list;
+  for (const entry of list) {
+    entry.state = 'ok';
+    entry.error = '';
+    entry.sendState = undefined;
+    entry.sendError = undefined;
+  }
+  totalToResolve.value = list.length;
+  resolvedCount.value = 0;
+  sendSummary.value = '';
+  activeTarget.value = null;
+}
+
+/** 从筛选步骤进入解析（同一 runSeq 内） */
+async function startResolve() {
+  if (stage.value !== 'filter') return;
+  const picked = allEntries.value.filter((entry) => selectedExts.value.includes(entry.ext));
+  if (!picked.length) return;
+  prepareEntries(picked.slice());
+  stage.value = 'resolving';
+  const seq = runSeq;
+  try {
+    await resolveLinks(seq);
+    if (seq !== runSeq) return;
+    stage.value = 'ready';
+  } catch (err) {
+    if (seq !== runSeq) return;
+    topError.value = err instanceof Error ? err.message : String(err);
+    stage.value = 'ready';
+  }
+}
+
+function backToFilter() {
+  if (sending.value) return;
+  stage.value = 'filter';
+  entries.value = [];
+  sendSummary.value = '';
+  activeTarget.value = null;
+
+}
+
 async function start() {
   const seq = ++runSeq;
   stage.value = 'scanning';
   topError.value = '';
   scanText.value = '';
+  allEntries.value = [];
   entries.value = [];
+  selectedExts.value = [];
   resolvedCount.value = 0;
   totalToResolve.value = 0;
   truncated.value = false;
   sendSummary.value = '';
   activeTarget.value = null;
+  cfgTestMsg.value = '';
   sourceMode.value = ui.downloadSource === 'proxy' && ui.proxyDownload ? 'proxy' : 'direct';
 
   if (!props.files.length) {
@@ -204,17 +318,23 @@ async function start() {
     const scanned = await scanSelection(seq);
     if (seq !== runSeq) return;
     truncated.value = scanned.truncated;
-    entries.value = scanned.files;
-    if (!entries.value.length) {
+    allEntries.value = scanned.files;
+    if (!allEntries.value.length) {
       topError.value = '没有找到可获取链接的文件（空文件夹或不支持的项目）';
       stage.value = 'ready';
       return;
     }
-    totalToResolve.value = entries.value.length;
-    stage.value = 'resolving';
-    await resolveLinks(seq);
-    if (seq !== runSeq) return;
-    stage.value = 'ready';
+    resetExtFilter();
+    // 单个文件没有必要先选扩展名；文件夹 / 多选先展示筛选步骤。
+    if (scanned.files.length === 1 && !props.files.some((file) => isFolder(file))) {
+      prepareEntries(scanned.files.slice());
+      stage.value = 'resolving';
+      await resolveLinks(seq);
+      if (seq !== runSeq) return;
+      stage.value = 'ready';
+    } else {
+      stage.value = 'filter';
+    }
   } catch (err) {
     if (seq !== runSeq) return;
     topError.value = err instanceof Error ? err.message : String(err);
@@ -238,13 +358,114 @@ function urlFor(entry: BatchEntry): string {
 }
 
 function tasksOf(list: BatchEntry[]): DownloaderTask[] {
-  return list.map((entry) => ({ url: urlFor(entry), name: entry.name })).filter((task) => Boolean(task.url));
+  return list
+    .map((entry) => ({
+      url: urlFor(entry),
+      name: entry.name,
+      path: preservePath.value ? entry.path : entry.name,
+    }))
+    .filter((task) => Boolean(task.url));
 }
 
 function configFor(key: DownloaderKey): DownloaderConfig {
-  if (key === 'gopeed') return { url: ui.downloaders.gopeedUrl, token: ui.downloaders.gopeedToken };
-  if (key === 'aria2') return { url: ui.downloaders.aria2Url, token: ui.downloaders.aria2Secret };
-  return { url: ui.downloaders.motrixUrl, token: ui.downloaders.motrixSecret };
+  if (key === 'gopeed') {
+    return { url: ui.downloaders.gopeedUrl, token: ui.downloaders.gopeedToken, dir: ui.downloaders.gopeedDir.trim() };
+  }
+  if (key === 'aria2') {
+    return { url: ui.downloaders.aria2Url, token: ui.downloaders.aria2Secret, dir: ui.downloaders.aria2Dir.trim() };
+  }
+  return { url: ui.downloaders.motrixUrl, token: ui.downloaders.motrixSecret, dir: ui.downloaders.motrixDir.trim() };
+}
+
+/** 对话框内配置面板的读取 / 写入（直接改 ui store，自动持久化） */
+const cfgCurrent = computed(() => configFor(cfgTarget.value));
+
+function setCfgField(field: 'url' | 'token' | 'dir', value: string) {
+  const d = ui.downloaders;
+  if (cfgTarget.value === 'gopeed') {
+    if (field === 'url') d.gopeedUrl = value;
+    else if (field === 'token') d.gopeedToken = value;
+    else d.gopeedDir = value;
+  } else if (cfgTarget.value === 'aria2') {
+    if (field === 'url') d.aria2Url = value;
+    else if (field === 'token') d.aria2Secret = value;
+    else d.aria2Dir = value;
+  } else {
+    if (field === 'url') d.motrixUrl = value;
+    else if (field === 'token') d.motrixSecret = value;
+    else d.motrixDir = value;
+  }
+  cfgTestMsg.value = '';
+}
+
+function onCfgUrl(value: string) {
+  setCfgField('url', value);
+}
+function onCfgToken(value: string) {
+  setCfgField('token', value);
+}
+function onCfgDir(value: string) {
+  setCfgField('dir', value);
+}
+
+const cfgUrlPlaceholder = computed(() => {
+  if (cfgTarget.value === 'gopeed') return 'http://127.0.0.1:9999';
+  if (cfgTarget.value === 'aria2') return 'http://127.0.0.1:6800/jsonrpc';
+  return 'http://127.0.0.1:16800/jsonrpc';
+});
+
+const cfgTokenLabel = computed(() =>
+  cfgTarget.value === 'gopeed' ? 'Token（可留空）' : 'RPC 密钥（可留空）',
+);
+
+const cfgDirPlaceholder = computed(() =>
+  cfgTarget.value === 'gopeed'
+    ? '留空则自动读取 Gopeed 默认下载目录'
+    : '留空则用下载器的默认下载目录',
+);
+
+const cfgHint = computed(() => {
+  if (cfgTarget.value === 'gopeed') {
+    return 'Gopeed v2：设置 → 高级 → API 开启；填写 API Token。保留目录结构时会用 Gopeed 的下载目录（或这里填的保存根目录）拼出子路径。';
+  }
+  if (cfgTarget.value === 'aria2') {
+    return 'aria2：启动需带 --enable-rpc --rpc-allow-origin-all=true；若设了 --rpc-secret，把它填到 RPC 密钥。';
+  }
+  return 'Motrix：设置 → 高级设置 → RPC 查看端口和 RPC 密钥；默认端口 16800。';
+});
+
+function hostOf(raw: string): string {
+  let value = raw.trim();
+  if (!value) return '未配置';
+  if (!/^https?:\/\//i.test(value)) value = 'http://' + value;
+  try {
+    return new URL(value).host;
+  } catch {
+    return value;
+  }
+}
+
+const configSummary = computed(() =>
+  CFG_KEYS.map((key) => DOWNLOADER_LABELS[key] + ' ' + hostOf(configFor(key).url)).join(' · '),
+);
+
+function selectCfgTarget(key: DownloaderKey) {
+  cfgTarget.value = key;
+  cfgTestMsg.value = '';
+}
+
+async function testCfg() {
+  cfgTestLoading.value = true;
+  cfgTestMsg.value = '';
+  try {
+    cfgTestOk.value = true;
+    cfgTestMsg.value = await testDownloader(cfgTarget.value, configFor(cfgTarget.value));
+  } catch (err) {
+    cfgTestOk.value = false;
+    cfgTestMsg.value = err instanceof Error ? err.message : String(err);
+  } finally {
+    cfgTestLoading.value = false;
+  }
 }
 
 async function copyAll() {
@@ -287,7 +508,23 @@ async function sendTo(key: DownloaderKey) {
   }
   for (const entry of ready) entry.sendState = 'pending';
 
-  const config = configFor(key);
+  let config = configFor(key);
+
+  // 保留目录结构时，Gopeed 需要绝对路径：没填保存根目录就读取它的默认下载目录。
+  if (key === 'gopeed' && preservePath.value && !config.dir && ready.some((entry) => entry.path.includes('/'))) {
+    try {
+      config = { ...config, dir: await gopeedDownloadDir(config) };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      sending.value = false;
+      showConfig.value = true;
+      for (const entry of ready) entry.sendState = undefined;
+      sendSummary.value = '读取 Gopeed 默认下载目录失败：' + msg;
+      message.error('读取 Gopeed 默认下载目录失败：' + msg);
+      return;
+    }
+  }
+
   let success = 0;
   let failed = 0;
   let cursor = 0;
@@ -295,7 +532,11 @@ async function sendTo(key: DownloaderKey) {
     while (cursor < ready.length) {
       const entry = ready[cursor++];
       try {
-        await sendTaskToDownloader(key, config, { url: urlFor(entry), name: entry.name });
+        await sendTaskToDownloader(key, config, {
+          url: urlFor(entry),
+          name: entry.name,
+          path: preservePath.value ? entry.path : entry.name,
+        });
         entry.sendState = 'ok';
         success++;
       } catch (err) {
@@ -315,9 +556,14 @@ async function sendTo(key: DownloaderKey) {
 
   const label = DOWNLOADER_LABELS[key];
   sendSummary.value = label + '：成功 ' + success + ' 个' + (failed ? '，失败 ' + failed + ' 个' : '');
-  if (failed === 0) message.success('已发送 ' + success + ' 个链接到 ' + label);
-  else if (success === 0) message.error('发送到 ' + label + ' 失败：' + (ready[0].sendError || '未知错误'));
-  else message.warning(label + '：成功 ' + success + ' 个，失败 ' + failed + ' 个');
+  if (failed === 0) {
+    message.success('已发送 ' + success + ' 个链接到 ' + label);
+  } else if (success === 0) {
+    showConfig.value = true;
+    message.error('发送到 ' + label + ' 失败：' + (ready[0].sendError || '未知错误'));
+  } else {
+    message.warning(label + '：成功 ' + success + ' 个，失败 ' + failed + ' 个');
+  }
 }
 
 function goSettings() {
@@ -347,6 +593,67 @@ function goSettings() {
     </template>
 
     <div class="bt-body">
+      <div class="bt-topbar">
+        <n-button size="tiny" secondary @click="showConfig = !showConfig">
+          {{ showConfig ? '收起下载器配置' : '下载器配置（地址 / Token / 保存目录）' }}
+        </n-button>
+        <span class="bt-topbar-summary" :title="configSummary">{{ configSummary }}</span>
+      </div>
+
+      <div v-if="showConfig" class="bt-config">
+        <div class="bt-cfg-tabs">
+          <button
+            v-for="key in CFG_KEYS"
+            :key="key"
+            type="button"
+            class="bt-cfg-tab"
+            :class="{ 'bt-cfg-tab--active': cfgTarget === key }"
+            @click="selectCfgTarget(key)"
+          >
+            {{ DOWNLOADER_LABELS[key] }}
+          </button>
+        </div>
+        <div class="bt-cfg-grid">
+          <label class="bt-cfg-field">
+            <span>接口地址</span>
+            <n-input
+              size="small"
+              :value="cfgCurrent.url"
+              :placeholder="cfgUrlPlaceholder"
+              @update:value="onCfgUrl"
+            />
+          </label>
+          <label class="bt-cfg-field">
+            <span>{{ cfgTokenLabel }}</span>
+            <n-input
+              size="small"
+              type="password"
+              show-password-on="click"
+              :value="cfgCurrent.token"
+              placeholder="没有可留空"
+              @update:value="onCfgToken"
+            />
+          </label>
+          <label class="bt-cfg-field">
+            <span>保存根目录（可选）</span>
+            <n-input
+              size="small"
+              :value="cfgCurrent.dir"
+              :placeholder="cfgDirPlaceholder"
+              @update:value="onCfgDir"
+            />
+          </label>
+        </div>
+        <div class="bt-cfg-actions">
+          <n-button size="small" :loading="cfgTestLoading" @click="testCfg">测试连接</n-button>
+          <span v-if="cfgTestMsg" class="bt-cfg-msg" :class="cfgTestOk ? 'bt-cfg-msg--ok' : 'bt-cfg-msg--bad'">{{ cfgTestMsg }}</span>
+          <span class="grow" />
+          <span class="bt-cfg-save">修改自动保存在本浏览器</span>
+        </div>
+        <p class="bt-cfg-hint">{{ cfgHint }}</p>
+        <p class="bt-cfg-hint">地址不限于本机：可填局域网或公网地址（由当前浏览器直接访问；HTTPS 页面访问公网 http 地址会被浏览器拦截）。</p>
+      </div>
+
       <div v-if="busy" class="bt-busy">
         <n-spin size="small" />
         <div class="bt-busy-main">
@@ -362,17 +669,52 @@ function goSettings() {
         选中的内容超过 {{ MAX_FILES }} 个文件的上限，只显示前 {{ MAX_FILES }} 个。建议分批操作。
       </n-alert>
 
-      <template v-if="!busy && entries.length">
+      <template v-if="stage === 'filter'">
+        <div class="bt-filter">
+          <div class="bt-filter-title">
+            共找到 <b>{{ allEntries.length }}</b> 个文件{{ truncated ? '（超过上限，仅取前 ' + MAX_FILES + ' 个）' : '' }}。勾选要获取下载链接的文件类型：
+          </div>
+          <div class="bt-exts">
+            <n-checkbox
+              v-for="option in extOptions"
+              :key="option.ext || 'none'"
+              :checked="selectedExts.includes(option.ext)"
+              @update:checked="(checked: boolean) => setExtChecked(option.ext, checked)"
+            >
+              {{ option.label }}<span class="bt-ext-count">{{ option.count }}</span>
+            </n-checkbox>
+          </div>
+          <div class="bt-filter-actions">
+            <n-button size="tiny" quaternary type="primary" @click="selectAllExts">全选</n-button>
+            <n-button size="tiny" quaternary @click="clearExts">清空</n-button>
+            <span class="grow" />
+            <span class="bt-filter-count">将获取 <b>{{ filteredCount }}</b> 个文件的链接</span>
+            <n-button size="small" type="primary" :disabled="!filteredCount" @click="startResolve">获取链接</n-button>
+          </div>
+          <p class="bt-filter-hint">只为勾选类型的文件请求下载链接；之后可随时点「重新筛选」修改。</p>
+        </div>
+      </template>
+
+      <template v-if="stage === 'ready' && entries.length">
         <div class="bt-summary">
           <span>共 <b>{{ entries.length }}</b> 个文件</span>
           <span class="bt-summary-ok">已获取 {{ okCount }}</span>
           <span v-if="failedCount" class="bt-summary-bad">失败 {{ failedCount }}</span>
+          <span v-if="allEntries.length !== entries.length" class="bt-summary-filter">已筛选（共 {{ allEntries.length }} 个）</span>
           <span class="grow" />
+          <n-button size="tiny" quaternary type="primary" :disabled="sending" @click="backToFilter">重新筛选</n-button>
           <span class="bt-source-label">链接形式</span>
           <n-radio-group v-model:value="sourceMode" size="small">
             <n-radio-button value="direct">域名直链</n-radio-button>
             <n-radio-button value="proxy" :disabled="!ui.proxyDownload">本站代理</n-radio-button>
           </n-radio-group>
+        </div>
+
+        <div class="bt-path-row">
+          <n-checkbox v-model:checked="preservePath" :disabled="sending">发送时保留目录结构</n-checkbox>
+          <span class="bt-path-hint">
+            按所选目录的相对路径保存，例如 电影/子目录/影片.mp4；关闭则全部平铺为文件名。只影响下载器发送，不影响复制链接 / IDM 导出。
+          </span>
         </div>
 
         <div class="bt-list">
@@ -411,8 +753,9 @@ function goSettings() {
             选择该文件即可；也可以「复制链接」后用 任务 → 从剪贴板中添加批量下载。
           </p>
           <p>
-            <b>Gopeed / aria2 / Motrix：</b>先到 <a class="bt-link" @click="goSettings">设置 → 下载器</a>
-            填好接口地址并测试连接。Chrome 首次发送会询问「允许访问本地网络」，请点允许。PikPak 直链有时效，发送失败时可回本页重新获取。
+            <b>Gopeed / aria2 / Motrix：</b>点上方「下载器配置」即可填接口地址 / Token / 保存根目录（也可去
+            <a class="bt-link" @click="goSettings">设置 → 下载器</a>）；地址可以是本机、局域网或公网，改完可点「测试连接」。
+            Chrome 首次发送会询问「允许访问本地网络」，请点允许。PikPak 直链有时效，发送失败时可回本页重新获取。
           </p>
         </div>
       </template>
@@ -552,6 +895,181 @@ function goSettings() {
 .bt-source-label {
   color: var(--app-text-3);
   font-size: 11.5px;
+}
+
+.bt-topbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+}
+
+.bt-topbar-summary {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: var(--app-text-3);
+}
+
+.bt-config {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--app-border);
+  border-radius: 8px;
+  background: var(--app-surface-muted);
+}
+
+.bt-cfg-tabs {
+  display: flex;
+  gap: 4px;
+}
+
+.bt-cfg-tab {
+  padding: 3px 12px;
+  border: 1px solid var(--app-border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--app-text-2);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.bt-cfg-tab--active {
+  border-color: var(--app-brand);
+  background: var(--app-brand);
+  color: #fff;
+}
+
+.bt-cfg-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 12px;
+}
+
+.bt-cfg-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11.5px;
+  color: var(--app-text-3);
+}
+
+.bt-cfg-field:first-child {
+  grid-column: 1 / -1;
+}
+
+.bt-cfg-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.bt-cfg-msg {
+  font-size: 11.5px;
+}
+
+.bt-cfg-msg--ok {
+  color: var(--app-success, #18a058);
+}
+
+.bt-cfg-msg--bad {
+  color: var(--app-error, #d03050);
+}
+
+.bt-cfg-save {
+  font-size: 11px;
+  color: var(--app-text-3);
+}
+
+.bt-cfg-hint {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--app-text-2);
+}
+
+.bt-filter {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 2px 0;
+}
+
+.bt-filter-title {
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--app-text-2);
+}
+
+.bt-filter-title b {
+  color: var(--app-text);
+}
+
+.bt-exts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  max-height: 150px;
+  overflow: auto;
+  padding: 8px 10px;
+  border: 1px solid var(--app-border);
+  border-radius: 8px;
+  background: var(--app-surface-muted);
+}
+
+.bt-ext-count {
+  margin-left: 5px;
+  font-size: 11px;
+  color: var(--app-text-3);
+}
+
+.bt-filter-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.bt-filter-count {
+  font-size: 12px;
+  color: var(--app-text-2);
+}
+
+.bt-filter-count b {
+  color: var(--app-text);
+}
+
+.bt-filter-hint {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--app-text-3);
+}
+
+.bt-summary-filter {
+  font-size: 11px;
+  color: var(--app-text-3);
+}
+
+.bt-path-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  color: var(--app-text-2);
+}
+
+.bt-path-hint {
+  flex: 1 1 240px;
+  min-width: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--app-text-3);
 }
 
 .bt-list {
@@ -696,6 +1214,18 @@ function goSettings() {
 }
 
 @media (max-width: 720px) {
+  .bt-cfg-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .bt-cfg-field:first-child {
+    grid-column: auto;
+  }
+
+  .bt-cfg-tabs {
+    flex-wrap: wrap;
+  }
+
   .bt-list {
     max-height: 38vh;
   }

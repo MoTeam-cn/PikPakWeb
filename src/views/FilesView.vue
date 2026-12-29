@@ -192,6 +192,12 @@ function openBatchLinks() {
   showBatch.value = true;
 }
 
+/** 单个文件 / 文件夹的「更多 / 右键 → 获取链接 / 发送…」入口 */
+function openBatchForFile(file: PikPakFile) {
+  batchFiles.value = [file];
+  showBatch.value = true;
+}
+
 const renameSelected = () => {
   if (files.selectedItems[0]) openRename(files.selectedItems[0]);
 };
@@ -294,6 +300,7 @@ function isCurrentCrumb(index: number) {
         @download="(file: PikPakFile) => requestDownload([file])"
         @export="openExport"
         @rename="openRename"
+        @links="openBatchForFile"
         @action="onTableAction"
       />
 

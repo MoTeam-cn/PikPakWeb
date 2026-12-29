@@ -46,6 +46,7 @@ const emit = defineEmits<{
   (e: 'download', file: PikPakFile): void;
   (e: 'export', file: PikPakFile): void;
   (e: 'rename', file: PikPakFile): void;
+  (e: 'links', file: PikPakFile): void;
   (e: 'action', key: ActionKey, ids: string[]): void;
 }>();
 
@@ -103,6 +104,7 @@ function onRowClick(file: PikPakFile, event: MouseEvent) {
 function moreOptions(file: PikPakFile): DropdownOption[] {
   if (isFolder(file)) {
     return [
+      { label: '获取链接 / 发送…', key: 'links' },
       { label: '重命名', key: 'rename' },
       { label: '复制到…', key: 'copy' },
       { label: '移动到…', key: 'move' },
@@ -113,6 +115,7 @@ function moreOptions(file: PikPakFile): DropdownOption[] {
   return [
     { label: '下载', key: 'download' },
     { label: '导出秒传链接', key: 'export' },
+    { label: '获取链接 / 发送…', key: 'links' },
     { type: 'divider', key: 'd1' },
     { label: '重命名', key: 'rename' },
     { label: '复制到…', key: 'copy' },
@@ -126,6 +129,7 @@ function onMore(key: string, file: PikPakFile) {
   if (key === 'download') emit('download', file);
   else if (key === 'export') emit('export', file);
   else if (key === 'rename') emit('rename', file);
+  else if (key === 'links') emit('links', file);
   else emit('action', key as ActionKey, idsFor(file));
 }
 
@@ -230,6 +234,7 @@ const ctxOptions = computed<DropdownOption[]>(() => {
   return [
     folder ? { label: '打开', key: 'open' } : { label: '预览', key: 'preview' },
     ...(folder ? [] : [{ label: '下载', key: 'download' }, { label: '导出秒传链接', key: 'export' }]),
+    { label: '获取链接 / 发送…', key: 'links' },
     { type: 'divider', key: 'd1' },
     { label: '重命名', key: 'rename' },
     { label: '复制到…', key: 'copy' },
@@ -248,6 +253,7 @@ function onCtxSelect(key: string) {
   else if (key === 'download') emit('download', file);
   else if (key === 'export') emit('export', file);
   else if (key === 'rename') emit('rename', file);
+  else if (key === 'links') emit('links', file);
   else emit('action', key as ActionKey, idsFor(file));
 }
 
