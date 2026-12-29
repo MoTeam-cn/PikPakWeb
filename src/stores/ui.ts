@@ -22,6 +22,10 @@ export interface DownloaderSettings {
   motrixUrl: string;
   motrixSecret: string;
   motrixDir: string;
+  /** 下载线程数：Gopeed connections / aria2 split + max-connection-per-server；默认 64 */
+  threads: number;
+  /** 下载请求 User-Agent；留空自动使用请求 PikPak API 的 UA（/api/health.user_agent） */
+  userAgent: string;
 }
 
 export const DEFAULT_DOWNLOADERS: DownloaderSettings = {
@@ -34,6 +38,8 @@ export const DEFAULT_DOWNLOADERS: DownloaderSettings = {
   motrixUrl: 'http://127.0.0.1:16800/jsonrpc',
   motrixSecret: '',
   motrixDir: '',
+  threads: 64,
+  userAgent: '',
 };
 
 interface Prefs {

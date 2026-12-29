@@ -6,6 +6,7 @@ import {
   NButton,
   NIcon,
   NInput,
+  NInputNumber,
   NRadioButton,
   NRadioGroup,
   NSwitch,
@@ -20,7 +21,7 @@ import { useSessionStore } from '@/stores/session';
 import { useUiStore } from '@/stores/ui';
 import type { DownloaderKey, ThemeMode } from '@/stores/ui';
 import { formatDate } from '@/utils/format';
-import { testDownloader } from '@/utils/downloaders';
+import { testDownloader, threadCountOf } from '@/utils/downloaders';
 
 const ui = useUiStore();
 const session = useSessionStore();
@@ -47,6 +48,14 @@ function downloaderConfig(key: DownloaderKey) {
   return { url: config.motrixUrl, token: config.motrixSecret, dir: config.motrixDir };
 }
 
+function onThreads(value: number | null) {
+  ui.downloaders.threads = threadCountOf(value);
+}
+
+function onUserAgent(value: string) {
+  ui.downloaders.userAgent = value;
+}
+
 async function testOne(key: DownloaderKey) {
   const state = testState.value[key];
   state.loading = true;
@@ -68,6 +77,7 @@ const healthInfo = ref<{
   proxy_download: boolean;
   upstream_proxy?: boolean;
   auth_mode?: string;
+  user_agent?: string;
 } | null>(null);
 const healthError = ref('');
 const diagnose = ref<DiagnoseResult | null>(null);
@@ -242,6 +252,38 @@ onMounted(async () => {
           </div>
           <p v-if="testState.motrix.message" class="dl-result" :class="testState.motrix.ok ? 'is-ok' : 'is-bad'">
             {{ testState.motrix.message }}
+          </p>
+        </div>
+
+        <div class="dl-setting">
+          <div class="dl-setting-head">
+            <span class="dl-name">发送选项</span>
+            <span class="dl-hint">下载线程数与下载请求 UA 对所有下载器生效</span>
+          </div>
+          <div class="dl-fields">
+            <label class="dl-inline">
+              <span class="dl-inline-label">下载线程数</span>
+              <n-input-number
+                :value="ui.downloaders.threads"
+                size="small"
+                :min="1"
+                :max="256"
+                :step="1"
+                class="dl-input-num"
+                @update:value="onThreads"
+              />
+            </label>
+            <n-input
+              :value="ui.downloaders.userAgent"
+              size="small"
+              placeholder="下载 User-Agent（留空 = 自动使用本站 PikPak API UA）"
+              class="dl-input-ua"
+              @update:value="onUserAgent"
+            />
+          </div>
+          <p class="dl-result">
+            当前站点 PikPak API UA：{{ healthInfo?.user_agent || '读取中…' }}。留空时发送会自动带上这个 UA（aria2/Motrix 写 user-agent，Gopeed 写 req.extra.header）。
+            线程数写入 Gopeed connections、aria2/Motrix split + max-connection-per-server。
           </p>
         </div>
 
@@ -532,6 +574,27 @@ onMounted(async () => {
   max-width: 100%;
 }
 
+.dl-inline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dl-inline-label {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--app-text-3);
+}
+
+.dl-input-num {
+  width: 110px;
+}
+
+.dl-input-ua {
+  width: 380px;
+  max-width: 100%;
+}
+
 .dl-result {
   margin: 6px 0 0;
   font-size: 11.5px;
@@ -580,8 +643,18 @@ onMounted(async () => {
 
   .dl-input-url,
   .dl-input-token,
-  .dl-input-dir {
+  .dl-input-dir,
+  .dl-input-ua {
     width: 100%;
+  }
+
+  .dl-inline {
+    width: 100%;
+  }
+
+  .dl-input-num {
+    flex: 1 1 auto;
+    width: auto;
   }
 }
 </style>

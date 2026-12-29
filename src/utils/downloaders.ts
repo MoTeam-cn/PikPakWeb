@@ -23,6 +23,10 @@ export interface DownloaderConfig {
   token: string;
   /** 保存根目录（可选）：Gopeed 用于拼 opts.path；aria2/Motrix 作为 dir 传下去 */
   dir?: string;
+  /** User-Agent：下载器请求 PikPak 直链时用；留空则不发自定义 UA */
+  userAgent?: string;
+  /** 下载线程数，缺省 64 */
+  threads?: number;
 }
 
 export const DOWNLOADER_LABELS: Record<DownloaderKey, string> = {
@@ -275,6 +279,37 @@ export function joinFsPath(root: string, rel: string): string {
   return base + sep + rel.split('/').filter(Boolean).join(sep);
 }
 
+/** 下载线程数：Gopeed connections / aria2 split + max-connection-per-server；默认 64 */
+export function threadCountOf(value: unknown): number {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return 64;
+  return Math.max(1, Math.min(256, Math.round(n)));
+}
+
+/** 读取 aria2 / Motrix 的全局默认下载目录（保留目录结构时用） */
+export async function aria2DownloadDir(key: DownloaderKey, config: DownloaderConfig): Promise<string> {
+  const endpoint = aria2Endpoint(config.url);
+  const token = config.token.trim();
+  const options = (await aria2Call(key, endpoint, token, 'aria2.getGlobalOption', [])) as
+    | Record<string, unknown>
+    | undefined;
+  const dir = String(options?.dir || '').trim();
+  if (!dir) throw new Error(labelOf(key) + ' 未返回默认下载目录，请在下载器配置里填写「保存根目录」');
+  return dir;
+}
+
+/** 自动读取本站当前请求 PikPak API 用的 User-Agent（/api/health 的 user_agent） */
+export async function fetchPikPakUserAgent(): Promise<string> {
+  try {
+    const response = await fetch('/api/health', { credentials: 'omit', signal: AbortSignal.timeout(8000) });
+    if (!response.ok) return '';
+    const payload = (await response.json()) as { data?: { user_agent?: string } } | null;
+    return String(payload?.data?.user_agent || '').trim();
+  } catch {
+    return '';
+  }
+}
+
 /** 测试连接：成功返回带版本号的描述，失败抛 Error */
 export async function testDownloader(key: DownloaderKey, config: DownloaderConfig): Promise<string> {
   const token = config.token.trim();
@@ -300,9 +335,12 @@ export async function sendTaskToDownloader(
   const relPath = (task.path || task.name || '').replace(/\\/g, '/').replace(/^\/+/, '');
   const subDir = dirnameOf(relPath);
   const rootDir = (config.dir || '').trim();
+  const userAgent = (config.userAgent || '').trim();
+  const threads = threadCountOf(config.threads);
+  const fileName = (task.name || relPath.split('/').pop() || 'download').replace(/[\\/]/g, '_');
 
   if (key === 'gopeed') {
-    const opts: Record<string, unknown> = { name: task.name || relPath.split('/').pop() || 'download' };
+    const opts: Record<string, unknown> = { name: fileName, extra: { connections: threads } };
     if (subDir) {
       if (!rootDir) throw new Error('Gopeed 保留目录结构需要保存根目录，请在下载器配置里填写「保存根目录」');
       opts.path = joinFsPath(rootDir, subDir);
@@ -311,17 +349,32 @@ export async function sendTaskToDownloader(
       opts.path = rootDir;
       opts.skipAutoCategorize = true;
     }
+    const req: Record<string, unknown> = { url: task.url };
+    if (userAgent) req.extra = { header: { 'User-Agent': userAgent } };
     await gopeedRequest(config, '/api/v1/tasks', {
       method: 'POST',
-      body: JSON.stringify({ req: { url: task.url }, opts }),
+      body: JSON.stringify({ req, opts }),
     });
     return;
   }
 
+  // aria2 / Motrix：out 只能是单个普通文件名（带目录会报 -32602）。
+  // 保留目录结构时把子目录拼进绝对 dir；没填根目录由调用方先读默认下载目录。
   const endpoint = aria2Endpoint(config.url);
   const options: Record<string, string> = {};
-  if (relPath) options.out = relPath;
-  if (rootDir) options.dir = rootDir;
+  if (fileName) options.out = fileName;
+  if (subDir) {
+    if (!rootDir) throw new Error(labelOf(key) + ' 保留目录结构需要保存根目录，请在下载器配置里填写「保存根目录」');
+    options.dir = joinFsPath(rootDir, subDir);
+  } else if (rootDir) {
+    options.dir = rootDir;
+  }
+  if (threads > 1) {
+    options.split = String(threads);
+    options['max-connection-per-server'] = String(threads);
+    options['min-split-size'] = '1M';
+  }
+  if (userAgent) options['user-agent'] = userAgent;
   await aria2Call(key, endpoint, token, 'aria2.addUri', [[task.url], options]);
 }
 

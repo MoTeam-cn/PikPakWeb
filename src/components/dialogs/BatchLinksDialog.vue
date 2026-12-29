@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import { NAlert, NButton, NCheckbox, NInput, NModal, NRadioButton, NRadioGroup, NSpin, useMessage } from 'naive-ui';
+import { NAlert, NButton, NCheckbox, NInput, NInputNumber, NModal, NRadioButton, NRadioGroup, NSpin, useMessage } from 'naive-ui';
 import { api, streamUrl } from '@/api/client';
 import type { PikPakFile } from '@/api/types';
 import { useUiStore, type DownloaderKey } from '@/stores/ui';
@@ -11,11 +11,14 @@ import { absoluteLink } from '@/utils/preview';
 import { copyText } from '@/utils/download';
 import {
   DOWNLOADER_LABELS,
+  aria2DownloadDir,
   buildLinkList,
   downloadTextFile,
+  fetchPikPakUserAgent,
   gopeedDownloadDir,
   sendTaskToDownloader,
   testDownloader,
+  threadCountOf,
   type DownloaderConfig,
   type DownloaderTask,
 } from '@/utils/downloaders';
@@ -81,6 +84,7 @@ const cfgTarget = ref<DownloaderKey>('gopeed');
 const cfgTestLoading = ref(false);
 const cfgTestOk = ref(false);
 const cfgTestMsg = ref('');
+const siteUa = ref('');
 
 /** 每次打开/关闭都会自增，异步流程发现序号变了就静默退出 */
 let runSeq = 0;
@@ -307,6 +311,7 @@ async function start() {
   activeTarget.value = null;
   cfgTestMsg.value = '';
   sourceMode.value = ui.downloadSource === 'proxy' && ui.proxyDownload ? 'proxy' : 'direct';
+  void loadSiteUa();
 
   if (!props.files.length) {
     topError.value = '没有选中任何项目';
@@ -368,13 +373,30 @@ function tasksOf(list: BatchEntry[]): DownloaderTask[] {
 }
 
 function configFor(key: DownloaderKey): DownloaderConfig {
+  const common = {
+    userAgent: ui.downloaders.userAgent.trim(),
+    threads: threadCountOf(ui.downloaders.threads),
+  };
   if (key === 'gopeed') {
-    return { url: ui.downloaders.gopeedUrl, token: ui.downloaders.gopeedToken, dir: ui.downloaders.gopeedDir.trim() };
+    return { ...common, url: ui.downloaders.gopeedUrl, token: ui.downloaders.gopeedToken, dir: ui.downloaders.gopeedDir.trim() };
   }
   if (key === 'aria2') {
-    return { url: ui.downloaders.aria2Url, token: ui.downloaders.aria2Secret, dir: ui.downloaders.aria2Dir.trim() };
+    return { ...common, url: ui.downloaders.aria2Url, token: ui.downloaders.aria2Secret, dir: ui.downloaders.aria2Dir.trim() };
   }
-  return { url: ui.downloaders.motrixUrl, token: ui.downloaders.motrixSecret, dir: ui.downloaders.motrixDir.trim() };
+  return { ...common, url: ui.downloaders.motrixUrl, token: ui.downloaders.motrixSecret, dir: ui.downloaders.motrixDir.trim() };
+}
+
+async function loadSiteUa() {
+  if (siteUa.value) return;
+  siteUa.value = await fetchPikPakUserAgent();
+}
+
+function onThreads(value: number | null) {
+  ui.downloaders.threads = threadCountOf(value);
+}
+
+function onUserAgent(value: string) {
+  ui.downloaders.userAgent = value;
 }
 
 /** 对话框内配置面板的读取 / 写入（直接改 ui store，自动持久化） */
@@ -510,17 +532,25 @@ async function sendTo(key: DownloaderKey) {
 
   let config = configFor(key);
 
-  // 保留目录结构时，Gopeed 需要绝对路径：没填保存根目录就读取它的默认下载目录。
-  if (key === 'gopeed' && preservePath.value && !config.dir && ready.some((entry) => entry.path.includes('/'))) {
+  // 请求 PikPak 直链时带上网站请求 PikPak API 的 UA（留空则自动读取 /api/health 的 user_agent）。
+  if (!config.userAgent) {
+    const autoUa = await fetchPikPakUserAgent();
+    if (autoUa) config = { ...config, userAgent: autoUa };
+  }
+
+  // 保留目录结构时：aria2/Motrix 的 out 只能是单个普通文件名，子目录要用绝对 dir 承载。
+  // 没填保存根目录就读取下载器的默认下载目录（Gopeed: /api/v1/config；aria2/Motrix: aria2.getGlobalOption）。
+  if (preservePath.value && !config.dir && ready.some((entry) => entry.path.includes('/'))) {
     try {
-      config = { ...config, dir: await gopeedDownloadDir(config) };
+      const root = key === 'gopeed' ? await gopeedDownloadDir(config) : await aria2DownloadDir(key, config);
+      config = { ...config, dir: root };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       sending.value = false;
       showConfig.value = true;
       for (const entry of ready) entry.sendState = undefined;
-      sendSummary.value = '读取 Gopeed 默认下载目录失败：' + msg;
-      message.error('读取 Gopeed 默认下载目录失败：' + msg);
+      sendSummary.value = '读取 ' + DOWNLOADER_LABELS[key] + ' 默认下载目录失败：' + msg;
+      message.error('读取 ' + DOWNLOADER_LABELS[key] + ' 默认下载目录失败：' + msg);
       return;
     }
   }
@@ -643,6 +673,26 @@ function goSettings() {
               @update:value="onCfgDir"
             />
           </label>
+          <label class="bt-cfg-field">
+            <span>下载线程数（默认 64）</span>
+            <n-input-number
+              size="small"
+              :value="ui.downloaders.threads"
+              :min="1"
+              :max="256"
+              :step="1"
+              @update:value="onThreads"
+            />
+          </label>
+          <label class="bt-cfg-field">
+            <span>下载 User-Agent（留空 = 自动用本站 PikPak UA）</span>
+            <n-input
+              size="small"
+              :value="ui.downloaders.userAgent"
+              :placeholder="siteUa ? '自动：' + siteUa : '留空自动读取本站 UA'"
+              @update:value="onUserAgent"
+            />
+          </label>
         </div>
         <div class="bt-cfg-actions">
           <n-button size="small" :loading="cfgTestLoading" @click="testCfg">测试连接</n-button>
@@ -651,6 +701,7 @@ function goSettings() {
           <span class="bt-cfg-save">修改自动保存在本浏览器</span>
         </div>
         <p class="bt-cfg-hint">{{ cfgHint }}</p>
+        <p class="bt-cfg-hint">当前站点 PikPak API UA：{{ siteUa || '读取中…' }}。下载 UA 留空时，发送会自动带上这个 UA（Gopeed 写 req.extra.header，aria2/Motrix 写 user-agent）。下载线程数会写进 Gopeed connections、aria2/Motrix split + max-connection-per-server。</p>
         <p class="bt-cfg-hint">地址不限于本机：可填局域网或公网地址（由当前浏览器直接访问；HTTPS 页面访问公网 http 地址会被浏览器拦截）。</p>
       </div>
 

@@ -91,6 +91,7 @@ export async function handlePikPakRequest(request, env) {
         proxy_download: cfg.proxyDownload,
         upstream_proxy: Boolean(env && env.PIKPAK_FETCH),
         auth_mode: cfg.authMode,
+        user_agent: cfg.userAgent,
         time: new Date().toISOString(),
       });
     }

@@ -399,9 +399,9 @@ export function streamUrl(link: string, name?: string): string {
   return '/api/stream?' + params.toString();
 }
 
-export async function health(): Promise<{ service: string; version: string; proxy_download: boolean }> {
+export async function health(): Promise<{ service: string; version: string; proxy_download: boolean; user_agent?: string }> {
   const response = await fetch('/api/health');
-  const payload = (await response.json()) as Envelope<{ service: string; version: string; proxy_download: boolean }>;
+  const payload = (await response.json()) as Envelope<{ service: string; version: string; proxy_download: boolean; user_agent?: string }>;
   if (!payload.ok || !payload.data) throw new ApiError('E_HEALTH', '健康检查失败');
   return payload.data;
 }
