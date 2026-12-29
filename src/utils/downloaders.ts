@@ -1,0 +1,324 @@
+/**
+ * 外部下载器适配：Gopeed、aria2、Motrix。
+ *
+ * 全部由浏览器直连用户本机的 HTTP 接口（不经过本站服务器）：
+ * - Gopeed v2: POST /api/v1/tasks  { req: { url }, opts: { name } }，可选 X-Api-Token；
+ *   健康检查 GET /api/v1/info。
+ * - aria2 / Motrix: JSON-RPC 2.0，方法 aria2.addUri / aria2.getVersion，
+ *   密钥通过 params 的第一位 "token:<secret>" 传递。
+ *
+ * 统一以「一个文件一次请求」发送，失败时按文件返回具体错误，方便部分成功。
+ */
+import type { DownloaderKey } from '@/stores/ui';
+
+export interface DownloaderTask {
+  url: string;
+  name: string;
+}
+
+export interface DownloaderConfig {
+  url: string;
+  token: string;
+}
+
+export const DOWNLOADER_LABELS: Record<DownloaderKey, string> = {
+  gopeed: 'Gopeed',
+  aria2: 'aria2',
+  motrix: 'Motrix',
+};
+
+const REQUEST_TIMEOUT = 20_000;
+
+function labelOf(key: DownloaderKey): string {
+  return DOWNLOADER_LABELS[key];
+}
+
+/** 补协议、去尾斜杠、校验 URL；不合法时抛出能直接展示的中文错误 */
+export function normalizeEndpoint(raw: string): string {
+  let value = raw.trim();
+  if (!value) throw new Error('接口地址为空');
+  if (!/^https?:\/\//i.test(value)) value = 'http://' + value;
+  value = value.replace(/\/+$/, '');
+  try {
+    const parsed = new URL(value);
+    if (!parsed.hostname) throw new Error('no host');
+    return value;
+  } catch {
+    throw new Error('接口地址格式不正确：' + raw);
+  }
+}
+
+/** aria2 / Motrix：只填了 host:port 时自动补上 /jsonrpc */
+export function aria2Endpoint(raw: string): string {
+  const value = normalizeEndpoint(raw);
+  try {
+    const parsed = new URL(value);
+    if (!parsed.pathname || parsed.pathname === '/') return value + '/jsonrpc';
+    return value;
+  } catch {
+    return value;
+  }
+}
+
+type NetworkSpace = 'loopback' | 'local';
+type LnaRequestInit = RequestInit & { targetAddressSpace?: NetworkSpace };
+
+function addressSpaceOf(endpoint: string): NetworkSpace | undefined {
+  try {
+    const host = new URL(endpoint).hostname.toLowerCase();
+    if (host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]' || host.endsWith('.localhost')) {
+      return 'loopback';
+    }
+    if (
+      /^10\./.test(host) ||
+      /^192\.168\./.test(host) ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host) ||
+      host.endsWith('.local')
+    ) {
+      return 'local';
+    }
+  } catch {
+    /* 地址不合法时交给上层 normalizeEndpoint 报错 */
+  }
+  return undefined;
+}
+
+/** Chrome 142+ Local Network Access 权限名（loopback-network / local-network），老浏览器不认识就按 unknown */
+async function queryNetworkPermission(space: NetworkSpace): Promise<PermissionState | 'unknown'> {
+  try {
+    if (!navigator.permissions?.query) return 'unknown';
+    const status = await navigator.permissions.query({
+      name: (space === 'loopback' ? 'loopback-network' : 'local-network') as PermissionName,
+    });
+    return status.state;
+  } catch {
+    return 'unknown';
+  }
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+/**
+ * 带上 targetAddressSpace 的 fetch。
+ * Chrome 142+ 从 HTTPS 页面访问 127.0.0.1 会弹「允许访问本地网络」的权限框；
+ * 首次点击时原请求可能因权限流程失败，等权限变为 granted 后自动重试一次。
+ */
+async function lnaFetch(endpoint: string, init: RequestInit): Promise<Response> {
+  const space = addressSpaceOf(endpoint);
+  const options: LnaRequestInit = { ...init, mode: 'cors', credentials: 'omit' };
+  if (space) options.targetAddressSpace = space;
+
+  try {
+    return await fetch(endpoint, options);
+  } catch (err) {
+    if (!space) throw err;
+    let state = await queryNetworkPermission(space);
+    for (let i = 0; i < 25 && state === 'prompt'; i++) {
+      await sleep(200);
+      state = await queryNetworkPermission(space);
+    }
+    if (state === 'granted') return fetch(endpoint, options);
+    throw err;
+  }
+}
+
+function isAbortLike(err: unknown): boolean {
+  return err instanceof DOMException && (err.name === 'TimeoutError' || err.name === 'AbortError');
+}
+
+function networkError(key: DownloaderKey, endpoint: string, err: unknown): Error {
+  const detail = isAbortLike(err)
+    ? '请求超时'
+    : err instanceof Error
+      ? err.message
+      : String(err);
+  const label = labelOf(key);
+  return new Error(
+    '连不上 ' + label + '（' + endpoint + '）：' + detail +
+      '。请确认客户端已启动、接口地址与端口正确。Chrome 首次会询问「允许访问本地网络」，请点允许；' +
+      '若曾拒绝，请在地址栏左侧的网站设置里允许「本地网络 / Loopback network」后重试。',
+  );
+}
+
+async function readJson(response: Response): Promise<unknown> {
+  const text = await response.text();
+  if (!text) return null;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    throw new Error('接口返回了非 JSON 响应（HTTP ' + response.status + '）');
+  }
+}
+
+interface GopeedEnvelope<T> {
+  code?: number;
+  msg?: string;
+  data?: T;
+}
+
+async function gopeedRequest<T>(
+  config: DownloaderConfig,
+  path: string,
+  init: { method?: string; body?: string } = {},
+): Promise<T> {
+  const base = normalizeEndpoint(config.url);
+  const headers: Record<string, string> = {};
+  if (init.body) headers['content-type'] = 'application/json';
+  const token = config.token.trim();
+  if (token) headers['X-Api-Token'] = token;
+
+  let response: Response;
+  try {
+    response = await lnaFetch(base + path, {
+      method: init.method || 'GET',
+      headers,
+      body: init.body,
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT),
+    });
+  } catch (err) {
+    throw networkError('gopeed', base, err);
+  }
+
+  const payload = (await readJson(response)) as GopeedEnvelope<T> | null;
+  if (response.status === 401) throw new Error('Gopeed 接口令牌不正确（401）');
+  if (!response.ok) {
+    throw new Error('Gopeed 返回 HTTP ' + response.status + (payload?.msg ? '：' + payload.msg : ''));
+  }
+  if (!payload || typeof payload !== 'object') throw new Error('Gopeed 返回的数据格式异常');
+  if (typeof payload.code === 'number' && payload.code !== 0) {
+    throw new Error('Gopeed 返回错误：' + (payload.msg || 'code ' + payload.code));
+  }
+  return payload.data as T;
+}
+
+let rpcId = 0;
+
+interface JsonRpcError {
+  code?: number;
+  message?: string;
+}
+
+interface JsonRpcPayload {
+  result?: unknown;
+  error?: JsonRpcError;
+}
+
+function aria2ErrorMessage(key: DownloaderKey, error: JsonRpcError): string {
+  const label = labelOf(key);
+  const message = error.message || '未知错误';
+  if (/unauthorized/i.test(message)) return label + ' RPC 密钥不正确（Unauthorized）';
+  if (/not found|no such/i.test(message)) return label + ' 接口路径可能不对：' + message;
+  return label + ' 返回错误：' + message + (typeof error.code === 'number' ? '（code ' + error.code + '）' : '');
+}
+
+async function aria2Call(
+  key: DownloaderKey,
+  endpoint: string,
+  token: string,
+  method: string,
+  params: unknown[],
+): Promise<unknown> {
+  const id = 'pikpak-edge-' + Date.now() + '-' + ++rpcId;
+  const body = {
+    jsonrpc: '2.0',
+    id,
+    method,
+    params: token ? ['token:' + token, ...params] : params,
+  };
+
+  let response: Response;
+  try {
+    // aria2 的 HTTP 服务只处理 GET/POST，不答复 OPTIONS 预检；
+    // 所以这里必须用 CORS 简单请求（text/plain）发送 JSON 字符串，不能设 application/json。
+    response = await lnaFetch(endpoint, {
+      method: 'POST',
+      headers: { 'content-type': 'text/plain;charset=UTF-8' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT),
+    });
+  } catch (err) {
+    throw networkError(key, endpoint, err);
+  }
+
+  if (!response.ok) throw new Error(labelOf(key) + ' 返回 HTTP ' + response.status);
+  const payload = (await readJson(response)) as JsonRpcPayload | null;
+  if (!payload || typeof payload !== 'object') throw new Error(labelOf(key) + ' 返回的数据格式异常');
+  if (payload.error) throw new Error(aria2ErrorMessage(key, payload.error));
+  return payload.result;
+}
+
+/** 测试连接：成功返回带版本号的描述，失败抛 Error */
+export async function testDownloader(key: DownloaderKey, config: DownloaderConfig): Promise<string> {
+  const token = config.token.trim();
+  if (key === 'gopeed') {
+    const info = await gopeedRequest<{ version?: string } | null>(config, '/api/v1/info');
+    return 'Gopeed' + (info?.version ? ' ' + info.version : '') + ' · 已连接';
+  }
+  const endpoint = aria2Endpoint(config.url);
+  const result = (await aria2Call(key, endpoint, token, 'aria2.getVersion', [])) as
+    | { version?: string }
+    | undefined;
+  return labelOf(key) + ' · 已连接' + (result?.version ? '（aria2 ' + result.version + '）' : '');
+}
+
+/** 向指定下载器提交一个任务；成功 resolve，失败抛带原因的错误 */
+export async function sendTaskToDownloader(
+  key: DownloaderKey,
+  config: DownloaderConfig,
+  task: DownloaderTask,
+): Promise<void> {
+  if (!task.url) throw new Error('链接为空');
+  const token = config.token.trim();
+
+  if (key === 'gopeed') {
+    await gopeedRequest(config, '/api/v1/tasks', {
+      method: 'POST',
+      body: JSON.stringify({ req: { url: task.url }, opts: { name: task.name } }),
+    });
+    return;
+  }
+
+  const endpoint = aria2Endpoint(config.url);
+  const options: Record<string, string> = {};
+  if (task.name) options.out = task.name;
+  await aria2Call(key, endpoint, token, 'aria2.addUri', [[task.url], options]);
+}
+
+/**
+ * IDM 导入用：一行一个 URL（CRLF），末尾换行。
+ * IDM 官方只说明了「从文本文件中找出所有 URL」，没有文件名/路径列语法：
+ * 所以这里只输出纯 URL，按 URL 去重，并尽量把非 ASCII 字符 percent-encode 成纯 ASCII。
+ */
+export function buildLinkList(tasks: DownloaderTask[]): string {
+  const seen = new Set<string>();
+  const lines: string[] = [];
+  for (const task of tasks) {
+    if (!task.url) continue;
+    let url = task.url;
+    try {
+      url = new URL(task.url).href;
+    } catch {
+      /* 原样保留 */
+    }
+    if (seen.has(url)) continue;
+    seen.add(url);
+    lines.push(url);
+  }
+  return lines.join('\r\n') + (lines.length ? '\r\n' : '');
+}
+
+/** 触发浏览器下载一个 .txt；用于 IDM 的「从文件导入」。不写 BOM，纯 ASCII URL 下兼容性最好 */
+export function downloadTextFile(filename: string, content: string): void {
+  const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.style.display = 'none';
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+}

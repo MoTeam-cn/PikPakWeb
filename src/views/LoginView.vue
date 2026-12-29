@@ -29,6 +29,7 @@ const ui = useUiStore();
 const isDark = computed(() => ui.isDark);
 const toggleTheme = () => ui.toggleTheme();
 
+const isAdd = computed(() => route.query.add === '1');
 const tab = ref<'login' | 'register'>('login');
 
 const loginForm = reactive({ username: '', password: '' });
@@ -63,7 +64,15 @@ const regLoading = ref(false);
 const regError = ref('');
 
 function go() {
-  const target = typeof route.query.redirect === 'string' ? route.query.redirect : '/files';
+  let target = typeof route.query.redirect === 'string' ? route.query.redirect : '/files';
+  // 别把「添加账号」的登录页当成回跳目标，避免登录后自己回到自己
+  if (target.startsWith('/login')) target = '/files';
+  void router.replace(target);
+}
+
+function cancelAdd() {
+  let target = typeof route.query.redirect === 'string' ? route.query.redirect : '/files';
+  if (target.startsWith('/login')) target = '/files';
   void router.replace(target);
 }
 
@@ -76,7 +85,7 @@ async function submitLogin() {
   loginError.value = '';
   try {
     await session.login(loginForm.username.trim(), loginForm.password, captchaToken.value.trim() || undefined);
-    message.success('登录成功');
+    message.success(isAdd.value ? '已添加账号' : '登录成功');
     go();
   } catch (err) {
     loginError.value = err instanceof Error ? err.message : '登录失败';
@@ -203,6 +212,11 @@ async function submitSignup() {
 
       <p class="login-tagline">第三方网页客户端 · 令牌只留在本机浏览器</p>
 
+      <div v-if="isAdd" class="login-add">
+        <span>正在添加一个新的 PikPak 账号，原有账号不会被退出</span>
+        <n-button quaternary size="tiny" @click="cancelAdd">取消</n-button>
+      </div>
+
       <n-tabs v-model:value="tab" type="line" animated class="login-tabs">
         <n-tab-pane name="login" tab="登录">
           <n-form @submit.prevent="submitLogin">
@@ -248,7 +262,7 @@ async function submitSignup() {
               </div>
             </n-alert>
 
-            <n-button type="primary" size="large" block :loading="loginLoading" attr-type="submit">登录</n-button>
+            <n-button type="primary" size="large" block :loading="loginLoading" attr-type="submit">{{ isAdd ? '登录并添加' : '登录' }}</n-button>
           </n-form>
         </n-tab-pane>
 
@@ -368,6 +382,20 @@ async function submitSignup() {
   margin: 6px 0 2px;
   font-size: 12px;
   color: var(--app-text-3);
+}
+
+.login-add {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 6px 8px 6px 10px;
+  border: 1px solid var(--app-border);
+  border-radius: 8px;
+  background: var(--app-hover);
+  color: var(--app-text-2);
+  font-size: 12px;
 }
 
 .login-tabs :deep(.n-tabs-nav) {

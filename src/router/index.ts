@@ -24,6 +24,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'offline', name: 'offline', component: () => import('@/views/OfflineView.vue'), meta: { title: '离线下载' } },
       { path: 'trash', name: 'trash', component: () => import('@/views/TrashView.vue'), meta: { title: '回收站' } },
       { path: 'account', name: 'account', component: () => import('@/views/AccountView.vue'), meta: { title: '账号' } },
+      { path: 'accounts', name: 'accounts', component: () => import('@/views/AccountsView.vue'), meta: { title: '账号管理' } },
       { path: 'settings', name: 'settings', component: () => import('@/views/SettingsView.vue'), meta: { title: '设置' } },
     ],
   },
@@ -44,7 +45,8 @@ router.beforeEach((to) => {
   if (!to.meta.public && !loggedIn) {
     return { name: 'login', query: { redirect: to.fullPath } };
   }
-  if (to.name === 'login' && loggedIn) {
+  // 已登录时仍允许用 /login?add=1 添加新账号
+  if (to.name === 'login' && loggedIn && to.query.add !== '1') {
     return { name: 'files' };
   }
   return true;

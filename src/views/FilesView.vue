@@ -30,6 +30,7 @@ import FolderPickerDialog from '@/components/dialogs/FolderPickerDialog.vue';
 import ExportHashDialog from '@/components/dialogs/ExportHashDialog.vue';
 import PreviewDialog from '@/components/preview/PreviewDialog.vue';
 import DownloadDialog from '@/components/dialogs/DownloadDialog.vue';
+import BatchLinksDialog from '@/components/dialogs/BatchLinksDialog.vue';
 
 const files = useFilesStore();
 const session = useSessionStore();
@@ -53,6 +54,8 @@ const previewFile = ref<PikPakFile | null>(null);
 const previewLoading = ref(false);
 const showDownload = ref(false);
 const downloadFiles = ref<PikPakFile[]>([]);
+const showBatch = ref(false);
+const batchFiles = ref<PikPakFile[]>([]);
 const showExport = ref(false);
 const exportFiles = ref<PikPakFile[]>([]);
 const renameTarget = ref<PikPakFile | null>(null);
@@ -126,7 +129,7 @@ const keydownHandler = makeKeydownHandler({
   },
   trash: () => confirmTrash(files.selectedItems),
   dialogsOpen: () =>
-    showPreview.value || showDownload.value || showCreate.value || showRename.value || showPicker.value,
+    showPreview.value || showDownload.value || showBatch.value || showCreate.value || showRename.value || showPicker.value,
 });
 
 onMounted(() => {
@@ -180,6 +183,13 @@ function exportSelected() {
   if (!targets.length) return;
   exportFiles.value = targets.slice();
   showExport.value = true;
+}
+
+/** 批量获取链接 / 发送到外部下载器：文件 + 文件夹都能选，对话框内自行展开 */
+function openBatchLinks() {
+  if (!files.selectedItems.length) return;
+  batchFiles.value = files.selectedItems.slice();
+  showBatch.value = true;
 }
 
 const renameSelected = () => {
@@ -307,7 +317,8 @@ function isCurrentCrumb(index: number) {
         <div class="sel-actions">
           <n-button class="sel-open" size="small" quaternary :disabled="!oneSelected" @click="openSelected">打开</n-button>
           <n-button size="small" quaternary @click="downloadSelected">下载</n-button>
-          <n-button size="small" quaternary :disabled="!selectedFileItems.length" @click="exportSelected">导出秒传</n-button>
+          <n-button size="small" quaternary type="primary" @click="openBatchLinks">批量获取 / 发送</n-button>
+          <n-button class="sel-export" size="small" quaternary :disabled="!selectedFileItems.length" @click="exportSelected">导出秒传</n-button>
           <n-button class="sel-rename" size="small" quaternary :disabled="!oneSelected" @click="renameSelected">重命名</n-button>
           <n-dropdown
             :options="selectionMenu"
@@ -347,6 +358,7 @@ function isCurrentCrumb(index: number) {
     @download="requestDownload(previewFile ? [previewFile] : [])"
   />
   <download-dialog v-model:show="showDownload" :files="downloadFiles" />
+  <batch-links-dialog v-model:show="showBatch" :files="batchFiles" />
   <export-hash-dialog v-model:show="showExport" :files="exportFiles" />
 </template>
 
@@ -658,11 +670,14 @@ function isCurrentCrumb(index: number) {
   .sel-actions {
     order: 3;
     flex: 1 0 100%;
-    justify-content: space-between;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    row-gap: 2px;
   }
 
   .sel-open,
-  .sel-rename {
+  .sel-rename,
+  .sel-export {
     display: none;
   }
 }

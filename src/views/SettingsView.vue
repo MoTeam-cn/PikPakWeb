@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, nextTick, onMounted, ref } from 'vue';
+import { useRoute } from 'vue-router';
 import {
   NAlert,
   NButton,
   NIcon,
+  NInput,
   NRadioButton,
   NRadioGroup,
   NSwitch,
@@ -16,13 +18,49 @@ import { api, health } from '@/api/client';
 import type { DiagnoseResult } from '@/api/types';
 import { useSessionStore } from '@/stores/session';
 import { useUiStore } from '@/stores/ui';
-import type { ThemeMode } from '@/stores/ui';
+import type { DownloaderKey, ThemeMode } from '@/stores/ui';
 import { formatDate } from '@/utils/format';
+import { testDownloader } from '@/utils/downloaders';
 
 const ui = useUiStore();
 const session = useSessionStore();
+const route = useRoute();
 const message = useMessage();
 const dialog = useDialog();
+
+interface TestState {
+  loading: boolean;
+  ok: boolean;
+  message: string;
+}
+
+const testState = ref<Record<DownloaderKey, TestState>>({
+  gopeed: { loading: false, ok: false, message: '' },
+  aria2: { loading: false, ok: false, message: '' },
+  motrix: { loading: false, ok: false, message: '' },
+});
+
+function downloaderConfig(key: DownloaderKey) {
+  const config = ui.downloaders;
+  if (key === 'gopeed') return { url: config.gopeedUrl, token: config.gopeedToken };
+  if (key === 'aria2') return { url: config.aria2Url, token: config.aria2Secret };
+  return { url: config.motrixUrl, token: config.motrixSecret };
+}
+
+async function testOne(key: DownloaderKey) {
+  const state = testState.value[key];
+  state.loading = true;
+  state.ok = false;
+  state.message = '';
+  try {
+    state.message = await testDownloader(key, downloaderConfig(key));
+    state.ok = true;
+  } catch (err) {
+    state.message = err instanceof Error ? err.message : String(err);
+  } finally {
+    state.loading = false;
+  }
+}
 
 const healthInfo = ref<{
   service: string;
@@ -80,6 +118,10 @@ onMounted(async () => {
   } catch (err) {
     healthError.value = err instanceof Error ? err.message : '健康检查失败';
   }
+  if (route.query.focus === 'downloaders') {
+    await nextTick();
+    document.getElementById('downloaders')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
 });
 </script>
 
@@ -120,6 +162,87 @@ onMounted(async () => {
           </div>
         </div>
         <p class="row-desc">开启后视频、音频、图片、PDF、文档预览与下载都经 /api/stream 转发，可绕开 CORS 与上游来源校验；关闭则直接使用上游直链。下载弹窗里仍可临时切到域名直链或 IP 直链。</p>
+      </section>
+
+      <section id="downloaders" class="section">
+        <header class="section-head">
+          <h3>下载器</h3>
+          <span class="section-desc">批量发送直链到本机下载器；浏览器直接调用它们的本地 HTTP 接口，不经过本站服务器</span>
+          <n-button size="tiny" quaternary @click="ui.resetDownloaders()">恢复默认地址</n-button>
+        </header>
+
+        <div class="dl-setting">
+          <div class="dl-setting-head">
+            <span class="dl-name">Gopeed</span>
+            <span class="dl-hint">在 Gopeed「设置 → 高级 → API」开启接口并设置令牌；默认 127.0.0.1:9999</span>
+          </div>
+          <div class="dl-fields">
+            <n-input v-model:value="ui.downloaders.gopeedUrl" size="small" placeholder="http://127.0.0.1:9999" class="dl-input-url" />
+            <n-input
+              v-model:value="ui.downloaders.gopeedToken"
+              size="small"
+              type="password"
+              show-password-on="click"
+              placeholder="API Token（可留空）"
+              class="dl-input-token"
+            />
+            <n-button size="small" :loading="testState.gopeed.loading" @click="testOne('gopeed')">测试连接</n-button>
+          </div>
+          <p v-if="testState.gopeed.message" class="dl-result" :class="testState.gopeed.ok ? 'is-ok' : 'is-bad'">
+            {{ testState.gopeed.message }}
+          </p>
+        </div>
+
+        <div class="dl-setting">
+          <div class="dl-setting-head">
+            <span class="dl-name">aria2</span>
+            <span class="dl-hint">需以 --enable-rpc --rpc-allow-origin-all=true 启动；设了 --rpc-secret 就把同一个值填到右边</span>
+          </div>
+          <div class="dl-fields">
+            <n-input v-model:value="ui.downloaders.aria2Url" size="small" placeholder="http://127.0.0.1:6800/jsonrpc" class="dl-input-url" />
+            <n-input
+              v-model:value="ui.downloaders.aria2Secret"
+              size="small"
+              type="password"
+              show-password-on="click"
+              placeholder="RPC 密钥 / secret（可留空）"
+              class="dl-input-token"
+            />
+            <n-button size="small" :loading="testState.aria2.loading" @click="testOne('aria2')">测试连接</n-button>
+          </div>
+          <p v-if="testState.aria2.message" class="dl-result" :class="testState.aria2.ok ? 'is-ok' : 'is-bad'">
+            {{ testState.aria2.message }}
+          </p>
+        </div>
+
+        <div class="dl-setting">
+          <div class="dl-setting-head">
+            <span class="dl-name">Motrix</span>
+            <span class="dl-hint">Motrix 内置 aria2 RPC，默认端口 16800；在「设置 → 高级设置 → RPC」复制随机生成的 RPC 密钥填到右边</span>
+          </div>
+          <div class="dl-fields">
+            <n-input v-model:value="ui.downloaders.motrixUrl" size="small" placeholder="http://127.0.0.1:16800/jsonrpc" class="dl-input-url" />
+            <n-input
+              v-model:value="ui.downloaders.motrixSecret"
+              size="small"
+              type="password"
+              show-password-on="click"
+              placeholder="RPC 密钥 / secret（可留空）"
+              class="dl-input-token"
+            />
+            <n-button size="small" :loading="testState.motrix.loading" @click="testOne('motrix')">测试连接</n-button>
+          </div>
+          <p v-if="testState.motrix.message" class="dl-result" :class="testState.motrix.ok ? 'is-ok' : 'is-bad'">
+            {{ testState.motrix.message }}
+          </p>
+        </div>
+
+        <p class="section-note">
+          地址与密钥只保存在本机浏览器。Chrome 142+ 首次从 HTTPS 页面访问本机接口时会弹出「允许访问本地网络」的提示，请选允许；
+          若曾拒绝，请在地址栏左侧的网站设置里允许「本地网络 / Loopback network」。aria2 需要
+          <code>--rpc-allow-origin-all=true</code>；aria2 与 Motrix 不处理 OPTIONS 预检，页面已自动改用
+          <code>text/plain</code> 简单请求。Gopeed v2 已内置跨域。批量发送前可先点「测试连接」。
+        </p>
       </section>
 
       <section class="section">
@@ -338,6 +461,78 @@ onMounted(async () => {
   color: var(--app-text-3);
 }
 
+.section-note code {
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--app-hover);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.dl-setting {
+  padding: 9px 0 10px;
+  border-top: 1px solid var(--app-border-soft);
+}
+
+.dl-setting:first-of-type {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.dl-setting-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-bottom: 7px;
+}
+
+.dl-name {
+  flex: none;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--app-text);
+}
+
+.dl-hint {
+  font-size: 11.5px;
+  color: var(--app-text-3);
+  line-height: 1.6;
+}
+
+.dl-fields {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.dl-input-url {
+  width: 270px;
+  max-width: 100%;
+}
+
+.dl-input-token {
+  width: 210px;
+  max-width: 100%;
+}
+
+.dl-result {
+  margin: 6px 0 0;
+  font-size: 11.5px;
+  line-height: 1.65;
+  color: var(--app-text-2);
+  word-break: break-word;
+}
+
+.dl-result.is-ok {
+  color: var(--app-success, #18a058);
+}
+
+.dl-result.is-bad {
+  color: var(--app-error, #d03050);
+}
+
 .spin {
   animation: spin 0.9s linear infinite;
 }
@@ -361,6 +556,16 @@ onMounted(async () => {
 
   .row-value {
     line-height: 1.6;
+  }
+
+  .dl-fields {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .dl-input-url,
+  .dl-input-token {
+    width: 100%;
   }
 }
 </style>

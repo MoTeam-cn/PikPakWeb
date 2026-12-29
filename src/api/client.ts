@@ -12,6 +12,7 @@ import type {
 } from './types';
 
 const SESSION_KEY = 'pikpak-edge.session.v1';
+const ACCOUNTS_KEY = 'pikpak-edge.accounts.v1';
 
 export class ApiError extends Error {
   code: string;
@@ -48,44 +49,143 @@ function notifyAuthExpired(): void {
 /* 会话存储（localStorage，无服务端状态）                              */
 /* ------------------------------------------------------------------ */
 
-function readSession(): Session | null {
+export interface StoredAccount {
+  id: string;
+  session: Session;
+}
+
+interface SessionBook {
+  activeId: string | null;
+  accounts: StoredAccount[];
+}
+
+/** 账号标识优先用 PikPak 的用户 sub，其次邮箱/名称，最后退回设备 ID */
+function accountIdOf(session: Session): string {
+  return String(session.user?.sub || session.user?.email || session.user?.name || session.device_id || '').trim();
+}
+
+function readSessionBook(): SessionBook {
+  const empty: SessionBook = { activeId: null, accounts: [] };
   try {
-    const raw = localStorage.getItem(SESSION_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Session;
-    if (!parsed || !parsed.access_token) return null;
-    // 迁移：旧版本会话没有 device_id，令牌已无法刷新，直接丢弃而不是留着报错
-    if (!parsed.device_id) {
-      localStorage.removeItem(SESSION_KEY);
-      return null;
+    const raw = localStorage.getItem(ACCOUNTS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<SessionBook>;
+      const accounts = (Array.isArray(parsed.accounts) ? parsed.accounts : []).filter(
+        (entry): entry is StoredAccount => Boolean(entry && entry.id && entry.session?.access_token && entry.session?.device_id),
+      );
+      if (accounts.length) {
+        const activeId = accounts.some((entry) => entry.id === parsed.activeId) ? String(parsed.activeId) : accounts[0].id;
+        return { activeId, accounts };
+      }
     }
-    return parsed;
+    // 旧版本的单一账号存储迁移到多账号账本
+    const legacy = localStorage.getItem(SESSION_KEY);
+    if (legacy) {
+      const parsed = JSON.parse(legacy) as Session;
+      if (parsed?.access_token && parsed?.device_id) {
+        const id = accountIdOf(parsed) || parsed.device_id;
+        localStorage.removeItem(SESSION_KEY);
+        return { activeId: id, accounts: [{ id, session: parsed }] };
+      }
+      localStorage.removeItem(SESSION_KEY);
+    }
   } catch {
-    return null;
+    /* 隐私模式 / 数据损坏：当作没有账号 */
   }
+  return empty;
 }
 
-let current: Session | null = readSession();
-const listeners = new Set<(session: Session | null) => void>();
+let book: SessionBook = readSessionBook();
+const sessionListeners = new Set<(session: Session | null) => void>();
+const accountsListeners = new Set<() => void>();
 
-export function getSession(): Session | null {
-  return current;
-}
-
-export function setSession(session: Session | null): void {
-  current = session;
+function persistBook(): void {
   try {
-    if (session) localStorage.setItem(SESSION_KEY, JSON.stringify(session));
-    else localStorage.removeItem(SESSION_KEY);
+    localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(book));
   } catch {
     /* 隐私模式下忽略 */
   }
-  for (const listener of listeners) listener(session);
+}
+
+function emitSession(): void {
+  const session = getSession();
+  for (const listener of sessionListeners) listener(session);
+  for (const listener of accountsListeners) listener();
+}
+
+export function getSession(): Session | null {
+  const entry = book.accounts.find((account) => account.id === book.activeId);
+  return entry ? entry.session : null;
+}
+
+export function getActiveAccountId(): string | null {
+  return book.activeId;
+}
+
+export function listAccounts(): StoredAccount[] {
+  return book.accounts.map((entry) => ({ id: entry.id, session: entry.session }));
+}
+
+/** 把当前会话写入账本（同账号覆盖，新账号追加并切到它）；传 null 移除当前账号。 */
+export function setSession(session: Session | null): void {
+  if (!session) {
+    if (book.activeId) removeAccount(book.activeId);
+    return;
+  }
+  const id = accountIdOf(session) || 'account-' + Date.now();
+  const index = book.accounts.findIndex((entry) => entry.id === id);
+  if (index >= 0) book.accounts[index] = { id, session };
+  else book.accounts.push({ id, session });
+  book.activeId = id;
+  persistBook();
+  emitSession();
+}
+
+export function updateAccountSession(id: string, session: Session): void {
+  const index = book.accounts.findIndex((entry) => entry.id === id);
+  if (index < 0) return;
+  book.accounts[index] = { id, session };
+  persistBook();
+  emitSession();
+}
+
+/** 给当前账号的会话打补丁（保持账号 id 不变，例如登录后补上用户资料） */
+export function updateActiveSession(patch: Partial<Session>): void {
+  const index = book.accounts.findIndex((entry) => entry.id === book.activeId);
+  if (index < 0) return;
+  const current = book.accounts[index];
+  book.accounts[index] = { id: current.id, session: { ...current.session, ...patch } };
+  persistBook();
+  emitSession();
+}
+
+export function switchAccount(id: string): boolean {
+  if (!book.accounts.some((entry) => entry.id === id)) return false;
+  if (book.activeId === id) return true;
+  book.activeId = id;
+  persistBook();
+  emitSession();
+  return true;
+}
+
+export function removeAccount(id: string): boolean {
+  const index = book.accounts.findIndex((entry) => entry.id === id);
+  if (index < 0) return false;
+  book.accounts.splice(index, 1);
+  if (book.activeId === id) book.activeId = book.accounts[0]?.id ?? null;
+  persistBook();
+  emitSession();
+  return true;
 }
 
 export function onSessionChange(listener: (session: Session | null) => void): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
+  sessionListeners.add(listener);
+  return () => sessionListeners.delete(listener);
+}
+
+export function onAccountsChange(listener: () => void): () => void {
+  accountsListeners.add(listener);
+  return () => accountsListeners.delete(listener);
 }
 
 /* ------------------------------------------------------------------ */
@@ -104,10 +204,16 @@ interface Envelope<T> {
   };
 }
 
-async function rpcRaw<T>(action: string, params: Record<string, unknown> = {}, token?: string): Promise<T> {
+async function rpcRaw<T>(
+  action: string,
+  params: Record<string, unknown> = {},
+  token?: string,
+  deviceIdOverride?: string,
+): Promise<T> {
   const headers: Record<string, string> = { 'content-type': 'application/json' };
   if (token) headers['x-pikpak-token'] = token;
-  const deviceId = getSession()?.device_id;
+  // 登录时不要带上当前账号的 device_id：新账号要用自己的设备 ID 签发令牌
+  const deviceId = deviceIdOverride !== undefined ? deviceIdOverride : action === 'auth.login' ? '' : getSession()?.device_id;
   if (deviceId) headers['x-device-id'] = deviceId;
 
   let response: Response;
@@ -140,60 +246,74 @@ async function rpcRaw<T>(action: string, params: Record<string, unknown> = {}, t
   return payload.data as T;
 }
 
-let refreshing: Promise<string | null> | null = null;
+const refreshing = new Map<string, Promise<string | null>>();
 
-async function refreshToken(): Promise<string | null> {
-  const session = getSession();
-  if (!session?.refresh_token) return null;
-  if (!refreshing) {
-    refreshing = rpcRaw<{ access_token: string; refresh_token?: string; expires_in?: number; device_id?: string }>(
-      'auth.refresh',
-      { refresh_token: session.refresh_token, device_id: session.device_id },
-    )
-      .then((data) => {
-        const next: Session = {
-          access_token: data.access_token,
-          refresh_token: data.refresh_token || session.refresh_token,
-          expires_at: Date.now() + Math.max(60, data.expires_in || 7200) * 1000,
-          device_id: data.device_id || session.device_id,
-          user: session.user,
-        };
-        setSession(next);
-        return data.access_token;
-      })
-      .catch((err) => {
-        // 刷新被上游拒绝属于正常生命周期事件，界面只提示「请重新登录」，细节留在控制台
-        console.warn('[pikpak-edge] 刷新令牌被拒，已清除本地会话：', err);
-        setSession(null);
-        notifyAuthExpired();
-        return null;
-      })
-      .finally(() => {
-        refreshing = null;
-      });
-  }
-  return refreshing;
+async function refreshToken(accountId?: string | null): Promise<string | null> {
+  const id = accountId || book.activeId;
+  if (!id) return null;
+  const running = refreshing.get(id);
+  if (running) return running;
+
+  const account = book.accounts.find((entry) => entry.id === id);
+  if (!account?.session.refresh_token) return null;
+  const session = account.session;
+
+  const task = rpcRaw<{ access_token: string; refresh_token?: string; expires_in?: number; device_id?: string }>(
+    'auth.refresh',
+    { refresh_token: session.refresh_token, device_id: session.device_id },
+    undefined,
+    session.device_id,
+  )
+    .then((data) => {
+      const next: Session = {
+        access_token: data.access_token,
+        refresh_token: data.refresh_token || session.refresh_token,
+        expires_at: Date.now() + Math.max(60, data.expires_in || 7200) * 1000,
+        device_id: data.device_id || session.device_id,
+        user: session.user,
+      };
+      updateAccountSession(id, next);
+      return data.access_token;
+    })
+    .catch((err) => {
+      // 刷新被上游拒绝属于正常生命周期事件：只移除这个账号，有其他账号就自动接管
+      console.warn('[pikpak-edge] 刷新令牌被拒，已移除该账号会话：', err);
+      removeAccount(id);
+      notifyAuthExpired();
+      return null;
+    })
+    .finally(() => {
+      refreshing.delete(id);
+    });
+
+  refreshing.set(id, task);
+  return task;
 }
 
 /** 调用边缘接口；过期自动刷新一次，失败则抛出 ApiError */
 export async function rpc<T>(action: string, params: Record<string, unknown> = {}): Promise<T> {
-  const session = getSession();
-  let token = session?.access_token;
+  const account = book.accounts.find((entry) => entry.id === book.activeId) || null;
+  const isAuthAction = action.startsWith('auth.');
+  // 登录本身不携带任何旧账号令牌，完全按新会话处理
+  let token = action === 'auth.login' ? undefined : account?.session.access_token;
 
   // 登录 / 注册 / 刷新 / 取资料这些 auth 动作自己就是拿令牌的，
   // 绝不能被「旧会话要不要续期」干扰，否则用户会看到一个与登录无关的刷新错误。
-  const isAuthAction = action.startsWith('auth.');
-
-  if (!isAuthAction && session && session.expires_at && session.expires_at - Date.now() < 60_000) {
-    token = (await refreshToken()) || undefined;
+  if (!isAuthAction && account?.session.expires_at && account.session.expires_at - Date.now() < 60_000) {
+    token = (await refreshToken(account.id)) || undefined;
   }
 
   try {
-    return await rpcRaw<T>(action, params, token);
+    // auth.login 用空 deviceId 以便上游签发新的设备 ID；其余请求固定用发起时那个账号的设备 ID
+    const deviceId = action === 'auth.login' ? undefined : account?.session.device_id || '';
+    return await rpcRaw<T>(action, params, token, deviceId);
   } catch (err) {
-    if (!isAuthAction && err instanceof ApiError && err.code === 'E_TOKEN_INVALID' && getSession()?.refresh_token) {
-      const fresh = await refreshToken();
-      if (fresh) return rpcRaw<T>(action, params, fresh);
+    if (!isAuthAction && err instanceof ApiError && err.code === 'E_TOKEN_INVALID' && account) {
+      const latest = book.accounts.find((entry) => entry.id === account.id)?.session;
+      if (latest?.refresh_token) {
+        const fresh = await refreshToken(account.id);
+        if (fresh) return rpcRaw<T>(action, params, fresh, latest.device_id || '');
+      }
     }
     throw err;
   }

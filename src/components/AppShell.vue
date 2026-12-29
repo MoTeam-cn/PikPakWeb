@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted } from 'vue';
 import { RouterView, useRoute, useRouter } from 'vue-router';
-import { NButton, NDropdown, NIcon, NMenu, NTag, NTooltip, useMessage, type DropdownOption, type MenuOption } from 'naive-ui';
+import { NButton, NDropdown, NIcon, NMenu, NTag, NTooltip, useMessage, type DropdownGroupOption, type DropdownOption, type MenuOption } from 'naive-ui';
 import { ChevronDownOutline, MoonOutline, SunnyOutline } from '@vicons/ionicons5';
 import { onAuthExpired } from '@/api/client';
 import { useFilesStore } from '@/stores/files';
@@ -30,12 +30,23 @@ const menuOptions: MenuOption[] = [
 
 const activeKey = computed(() => (typeof route.name === 'string' ? route.name : 'files'));
 
-const userMenu: DropdownOption[] = [
-  { label: '账号信息', key: 'account' },
-  { label: '设置', key: 'settings' },
-  { type: 'divider', key: 'd1' },
-  { label: '退出登录', key: 'logout' },
-];
+const userMenu = computed<Array<DropdownOption | DropdownGroupOption>>(() => {
+  const entries: DropdownOption[] = session.accounts.map((entry) => ({
+    label: (entry.id === session.activeAccountId ? '● ' : '○ ') + session.accountLabel(entry),
+    key: 'switch:' + entry.id,
+  }));
+  return [
+    ...(entries.length > 1
+      ? [{ type: 'group', key: 'account-switch', label: '切换账号', children: entries } as DropdownGroupOption]
+      : []),
+    { label: '账号信息', key: 'account' },
+    { label: '添加账号', key: 'add-account' },
+    { label: '账号管理', key: 'accounts' },
+    { label: '设置', key: 'settings' },
+    { type: 'divider', key: 'd1' },
+    { label: entries.length > 1 ? '退出当前账号' : '退出登录', key: 'logout' },
+  ];
+});
 
 const quotaText = computed(() => {
   const quota = session.quota;
@@ -53,12 +64,44 @@ function onMenu(key: string) {
   if (key !== route.name) void router.push({ name: key });
 }
 
-function onUserMenu(key: string) {
+function accountLabelOf(id: string): string {
+  const entry = session.accounts.find((item) => item.id === id);
+  return entry ? session.accountLabel(entry) : '账号';
+}
+
+/** 切换/退出账号后，文件列表必须清空重拉，否则会留着上一个账号的目录 */
+function reloadAfterSwitch() {
+  files.reset();
+  if (route.name === 'files') void files.load();
+  else void router.replace({ name: 'files' });
+}
+
+async function onUserMenu(key: string) {
   if (key === 'logout') {
+    const leavingName = session.displayName;
     session.logout();
-    files.reset();
-    message.success('已退出登录');
-    void router.push({ name: 'login' });
+    if (session.isLoggedIn) {
+      message.success('已退出 ' + leavingName + '，当前账号：' + session.displayName);
+      reloadAfterSwitch();
+      void session.refreshAccount();
+    } else {
+      message.success('已退出登录');
+      files.reset();
+      void router.push({ name: 'login' });
+    }
+    return;
+  }
+  if (key.startsWith('switch:')) {
+    const id = key.slice(7);
+    if (id === session.activeAccountId) return;
+    const label = accountLabelOf(id);
+    await session.switchAccount(id);
+    reloadAfterSwitch();
+    message.success('已切换到 ' + label);
+    return;
+  }
+  if (key === 'add-account') {
+    void router.push({ name: 'login', query: { add: '1', redirect: route.fullPath } });
     return;
   }
   void router.push({ name: key });
@@ -69,9 +112,16 @@ onMounted(() => {
 });
 
 const offAuthExpired = onAuthExpired(() => {
-  message.error('登录状态已失效，请重新登录');
   files.reset();
-  void router.replace({ name: 'login', query: { redirect: route.fullPath } });
+  if (session.isLoggedIn) {
+    // 一个账号的刷新令牌失效时，账本已经切到剩下的账号
+    message.warning('当前账号登录已失效，已切换到 ' + session.displayName);
+    reloadAfterSwitch();
+    void session.refreshAccount();
+  } else {
+    message.error('登录状态已失效，请重新登录');
+    void router.replace({ name: 'login', query: { redirect: route.fullPath } });
+  }
 });
 
 onBeforeUnmount(offAuthExpired);
@@ -113,8 +163,9 @@ onBeforeUnmount(offAuthExpired);
         </n-tooltip>
 
         <n-dropdown :options="userMenu" trigger="click" placement="bottom-end" @select="onUserMenu">
-          <button class="user-chip" type="button">
+          <button class="user-chip" type="button" :title="'已登录 ' + session.accounts.length + ' 个账号'">
             <span class="user-name">{{ session.displayName }}</span>
+            <span v-if="session.accounts.length > 1" class="user-count mono">{{ session.accounts.length }}</span>
             <n-icon :size="12" class="user-caret"><chevron-down-outline /></n-icon>
           </button>
         </n-dropdown>
@@ -221,6 +272,20 @@ onBeforeUnmount(offAuthExpired);
 
 .user-caret {
   color: var(--app-text-3);
+}
+
+.user-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--app-brand);
+  color: #fff;
+  font-size: 10px;
+  line-height: 1;
 }
 
 .app-header-nav {

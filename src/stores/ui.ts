@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia';
-import { computed, ref, watch } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 
 export type ThemeMode = 'light' | 'dark' | 'system';
 
@@ -8,19 +8,52 @@ export type DownloadSource = 'proxy' | 'domain' | 'ip';
 
 const PREFS_KEY = 'pikpak-edge.prefs.v1';
 
+/** 外部下载器（浏览器直接调它们的本地 HTTP 接口） */
+export type DownloaderKey = 'gopeed' | 'aria2' | 'motrix';
+
+export interface DownloaderSettings {
+  gopeedUrl: string;
+  gopeedToken: string;
+  aria2Url: string;
+  aria2Secret: string;
+  motrixUrl: string;
+  motrixSecret: string;
+}
+
+export const DEFAULT_DOWNLOADERS: DownloaderSettings = {
+  gopeedUrl: 'http://127.0.0.1:9999',
+  gopeedToken: '',
+  aria2Url: 'http://127.0.0.1:6800/jsonrpc',
+  aria2Secret: '',
+  motrixUrl: 'http://127.0.0.1:16800/jsonrpc',
+  motrixSecret: '',
+};
+
 interface Prefs {
   theme: ThemeMode;
   collapsed: boolean;
   proxyDownload: boolean;
   downloadSource: DownloadSource;
+  downloaders: DownloaderSettings;
 }
 
 function readPrefs(): Prefs {
-  const fallback: Prefs = { theme: 'dark', collapsed: false, proxyDownload: true, downloadSource: 'proxy' };
+  const fallback: Prefs = {
+    theme: 'dark',
+    collapsed: false,
+    proxyDownload: true,
+    downloadSource: 'proxy',
+    downloaders: { ...DEFAULT_DOWNLOADERS },
+  };
   try {
     const raw = localStorage.getItem(PREFS_KEY);
     if (!raw) return fallback;
-    return { ...fallback, ...(JSON.parse(raw) as Partial<Prefs>) };
+    const parsed = JSON.parse(raw) as Partial<Prefs> & { downloaders?: Partial<DownloaderSettings> };
+    return {
+      ...fallback,
+      ...parsed,
+      downloaders: { ...DEFAULT_DOWNLOADERS, ...(parsed.downloaders || {}) },
+    };
   } catch {
     return fallback;
   }
@@ -32,6 +65,7 @@ export const useUiStore = defineStore('ui', () => {
   const collapsed = ref(prefs.collapsed);
   const proxyDownload = ref(prefs.proxyDownload);
   const downloadSource = ref<DownloadSource>(prefs.downloadSource);
+  const downloaders = reactive<DownloaderSettings>({ ...prefs.downloaders });
   const systemDark = ref(false);
 
   if (typeof window !== 'undefined' && window.matchMedia) {
@@ -45,13 +79,14 @@ export const useUiStore = defineStore('ui', () => {
   const isDark = computed(() => (theme.value === 'system' ? systemDark.value : theme.value === 'dark'));
 
   watch(
-    [theme, collapsed, proxyDownload, downloadSource],
+    [theme, collapsed, proxyDownload, downloadSource, downloaders],
     () => {
       const payload: Prefs = {
         theme: theme.value,
         collapsed: collapsed.value,
         proxyDownload: proxyDownload.value,
         downloadSource: downloadSource.value,
+        downloaders: { ...downloaders },
       };
       try {
         localStorage.setItem(PREFS_KEY, JSON.stringify(payload));
@@ -81,5 +116,20 @@ export const useUiStore = defineStore('ui', () => {
     downloadSource.value = source;
   }
 
-  return { theme, collapsed, proxyDownload, downloadSource, isDark, systemDark, toggleTheme, setDownloadSource };
+  function resetDownloaders() {
+    Object.assign(downloaders, DEFAULT_DOWNLOADERS);
+  }
+
+  return {
+    theme,
+    collapsed,
+    proxyDownload,
+    downloadSource,
+    downloaders,
+    isDark,
+    systemDark,
+    toggleTheme,
+    setDownloadSource,
+    resetDownloaders,
+  };
 });
