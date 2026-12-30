@@ -33,6 +33,7 @@ import {
   matchBlockedName,
   parseBlockTerms,
 } from '@/utils/filename-filter';
+import { stripLtxSuffix, stripLtxSuffixFromPath } from '@/utils/filename-clean';
 
 /**
  * 批量获取 / 批量发送：
@@ -268,11 +269,12 @@ const busyDetail = computed(() => {
 });
 
 function makeEntry(file: PikPakFile, path: string): BatchEntry {
+  const name = stripLtxSuffix(file.name);
   return {
     id: file.id,
-    name: file.name,
-    path,
-    ext: extOf(file.name),
+    name,
+    path: stripLtxSuffixFromPath(path),
+    ext: extOf(name),
     size: Number(file.size || 0),
     file,
     link: '',
