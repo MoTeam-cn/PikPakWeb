@@ -23,6 +23,11 @@ import {
   type DownloaderPoll,
   type DownloaderTask,
 } from '@/utils/downloaders';
+import {
+  DEFAULT_FILENAME_BLOCK_TERMS_TEXT,
+  matchBlockedName,
+  parseBlockTerms,
+} from '@/utils/filename-filter';
 
 /**
  * 批量获取 / 批量发送：
@@ -72,6 +77,29 @@ const POLL_RETRY_LIMIT = 3;
 const POLL_GRACE_MS = 6000;
 
 const CFG_KEYS: DownloaderKey[] = ['gopeed', 'aria2', 'motrix'];
+const NAME_FILTER_KEY = 'pikpak-edge.name-filter.v1';
+
+interface NameFilterPrefs {
+  enabled: boolean;
+  text: string;
+}
+
+function loadNameFilterPrefs(): NameFilterPrefs {
+  const fallback: NameFilterPrefs = { enabled: true, text: DEFAULT_FILENAME_BLOCK_TERMS_TEXT };
+  try {
+    const raw = localStorage.getItem(NAME_FILTER_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<NameFilterPrefs>;
+    return {
+      enabled: parsed.enabled !== false,
+      text: typeof parsed.text === 'string' ? parsed.text : fallback.text,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+const savedNameFilter = loadNameFilterPrefs();
 
 const stage = ref<RecordStage>('scanning');
 /** 扫描得到的全部文件（扩展名筛选的来源） */
@@ -79,6 +107,9 @@ const allEntries = ref<BatchEntry[]>([]);
 /** 当前实际要解析 / 已解析的文件（按扩展名筛选后的子集） */
 const entries = ref<BatchEntry[]>([]);
 const selectedExts = ref<string[]>([]);
+/** 文件名屏蔽词：默认启用，可在筛选页编辑并保存在本机浏览器 */
+const nameFilterEnabled = ref(savedNameFilter.enabled);
+const nameFilterText = ref(savedNameFilter.text);
 const preservePath = ref(true);
 const topError = ref('');
 const scanText = ref('');
@@ -157,8 +188,26 @@ const extOptions = computed<ExtOption[]>(() => {
     .map(([ext, count]) => ({ ext, label: ext ? '.' + ext : '无后缀', count }));
 });
 
+const activeBlockTerms = computed(() => (nameFilterEnabled.value ? parseBlockTerms(nameFilterText.value) : []));
+
+const blockedNameMatches = computed<{ entry: BatchEntry; term: string }[]>(() => {
+  const terms = activeBlockTerms.value;
+  const matched: { entry: BatchEntry; term: string }[] = [];
+  if (!terms.length) return matched;
+  for (const entry of allEntries.value) {
+    const term = matchBlockedName(entry.name, terms);
+    if (term) matched.push({ entry, term });
+  }
+  return matched;
+});
+
+const blockedNameIdSet = computed(() => new Set(blockedNameMatches.value.map((item) => item.entry.id)));
+const blockedByNameCount = computed(() => blockedNameMatches.value.length);
+
 const filteredCount = computed(() =>
-  allEntries.value.filter((entry) => selectedExts.value.includes(entry.ext)).length,
+  allEntries.value.filter(
+    (entry) => selectedExts.value.includes(entry.ext) && !blockedNameIdSet.value.has(entry.id),
+  ).length,
 );
 
 function extOf(name: string): string {
@@ -323,6 +372,11 @@ function resetExtFilter() {
   selectedExts.value = extOptions.value.map((option) => option.ext);
 }
 
+function resetNameFilterDefault() {
+  nameFilterEnabled.value = true;
+  nameFilterText.value = DEFAULT_FILENAME_BLOCK_TERMS_TEXT;
+}
+
 function setExtChecked(ext: string, checked: boolean) {
   if (checked) {
     if (!selectedExts.value.includes(ext)) selectedExts.value = selectedExts.value.concat(ext);
@@ -366,7 +420,9 @@ function prepareEntries(list: BatchEntry[]) {
 /** 从筛选步骤进入发送列表：不提前取链，发送/导出时按需取 */
 function goReady() {
   if (stage.value !== 'filter') return;
-  const picked = allEntries.value.filter((entry) => selectedExts.value.includes(entry.ext));
+  const picked = allEntries.value.filter(
+    (entry) => selectedExts.value.includes(entry.ext) && !blockedNameIdSet.value.has(entry.id),
+  );
   if (!picked.length) return;
   prepareEntries(picked.slice());
   stage.value = 'ready';
@@ -420,7 +476,11 @@ async function start() {
     }
     resetExtFilter();
     // 单个文件没有必要先选扩展名；文件夹 / 多选先展示筛选步骤。
-    if (scanned.files.length === 1 && !props.files.some((file) => isFolder(file))) {
+    if (
+      scanned.files.length === 1 &&
+      !props.files.some((file) => isFolder(file)) &&
+      !blockedNameIdSet.value.has(scanned.files[0].id)
+    ) {
       prepareEntries(scanned.files.slice());
       stage.value = 'ready';
     } else {
@@ -441,6 +501,17 @@ watch(
   },
   { immediate: true },
 );
+
+watch([nameFilterEnabled, nameFilterText], () => {
+  try {
+    localStorage.setItem(
+      NAME_FILTER_KEY,
+      JSON.stringify({ enabled: nameFilterEnabled.value, text: nameFilterText.value }),
+    );
+  } catch {
+    // localStorage 不可用时只对当前页面生效
+  }
+});
 
 function onBeforeUnload(event: BeforeUnloadEvent) {
   if (!sending.value) return;
@@ -1052,6 +1123,37 @@ function goSettings() {
               {{ option.label }}<span class="bt-ext-count">{{ option.count }}</span>
             </n-checkbox>
           </div>
+          <div class="bt-name-filter">
+            <div class="bt-name-filter-head">
+              <n-checkbox v-model:checked="nameFilterEnabled">按文件名屏蔽词剔除</n-checkbox>
+              <span class="bt-name-filter-count">
+                <template v-if="nameFilterEnabled">已剔除 <b>{{ blockedByNameCount }}</b> 个</template>
+                <template v-else>已关闭（不过滤）</template>
+              </span>
+              <span class="grow" />
+              <n-button size="tiny" quaternary type="primary" @click="resetNameFilterDefault">恢复示例词</n-button>
+            </div>
+            <n-input
+              v-if="nameFilterEnabled"
+              v-model:value="nameFilterText"
+              type="textarea"
+              size="small"
+              :autosize="{ minRows: 3, maxRows: 6 }"
+              placeholder="每行一个屏蔽词，例如：社区最新情报"
+            />
+            <p class="bt-filter-hint">
+              匹配忽略空格、标点、数字和夹在中文里的字母，并把常见繁体折算为简体：所以「社 區 最 新 情 報」也能命中「社区最新情报」。仅从本次发送 / 复制 / 导出列表中剔除，不会删除 PikPak 网盘文件。
+            </p>
+            <details v-if="nameFilterEnabled && blockedNameMatches.length" class="bt-blocked">
+              <summary>已按文件名剔除 {{ blockedNameMatches.length }} 个（点开查看）</summary>
+              <ul class="bt-blocked-list">
+                <li v-for="item in blockedNameMatches" :key="item.entry.id">
+                  <span class="bt-blocked-name">{{ item.entry.path }}</span>
+                  <span class="bt-blocked-term">命中：{{ item.term }}</span>
+                </li>
+              </ul>
+            </details>
+          </div>
           <div class="bt-filter-actions">
             <n-button size="tiny" quaternary type="primary" @click="selectAllExts">全选</n-button>
             <n-button size="tiny" quaternary @click="clearExts">清空</n-button>
@@ -1068,7 +1170,7 @@ function goSettings() {
           <span>共 <b>{{ entries.length }}</b> 个文件</span>
           <span class="bt-summary-ok" v-if="linkOkCount">已解析 {{ linkOkCount }}</span>
           <span v-if="linkFailCount" class="bt-summary-bad">解析失败 {{ linkFailCount }}</span>
-          <span v-if="allEntries.length !== entries.length" class="bt-summary-filter">已筛选（共 {{ allEntries.length }} 个）</span>
+          <span v-if="allEntries.length !== entries.length" class="bt-summary-filter">已筛选（共 {{ allEntries.length }} 个<template v-if="blockedByNameCount">，文件名剔除 {{ blockedByNameCount }} 个</template>）</span>
           <span class="grow" />
           <n-button size="tiny" quaternary type="primary" :disabled="sending" @click="backToFilter">重新筛选</n-button>
           <span class="bt-source-label">链接形式</span>
@@ -1450,6 +1552,61 @@ function goSettings() {
   margin: 0;
   font-size: 11.5px;
   color: var(--app-text-3);
+}
+
+.bt-name-filter {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--app-border);
+  border-radius: 8px;
+  background: var(--app-surface-muted);
+}
+
+.bt-name-filter-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.bt-name-filter-count {
+  font-size: 11.5px;
+  color: var(--app-text-3);
+}
+
+.bt-name-filter-count b {
+  color: var(--app-text);
+}
+
+.bt-blocked {
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--app-text-2);
+}
+
+.bt-blocked summary {
+  cursor: pointer;
+  color: var(--app-text-2);
+  user-select: none;
+}
+
+.bt-blocked-list {
+  margin: 6px 0 0;
+  padding: 0 0 0 16px;
+  max-height: 120px;
+  overflow: auto;
+}
+
+.bt-blocked-name {
+  word-break: break-all;
+}
+
+.bt-blocked-term {
+  margin-left: 6px;
+  color: var(--app-text-3);
+  white-space: nowrap;
 }
 
 .bt-summary-filter {
