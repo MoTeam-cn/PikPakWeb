@@ -1,5 +1,14 @@
 // 离线测试：aria2/Gopeed 状态轮询与并发槽位计算（用假 fetch，不连接真实下载器）
-import { probeDownloader, pollDownloader, sendTaskToDownloader } from '../src/utils/downloaders.ts';
+import {
+  probeDownloader,
+  pollDownloader,
+  sendTaskToDownloader,
+  queueConcurrencyCap,
+  isSendSettledOrInFlight,
+  selectSendableEntries,
+  parseSendQueuePref,
+  serializeSendQueuePref,
+} from '../src/utils/downloaders.ts';
 
 let pass = 0;
 const fails = [];
@@ -139,6 +148,41 @@ try {
   });
   const taskId = await sendTaskToDownloader('gopeed', gopeedCfg, { url: 'https://example.test/b.mp4', name: 'b.mp4' });
   check('gopeed add: 返回任务 id 供队列跟踪', taskId === 'task-456', taskId);
+
+  /* 队列并发上限：按下载器 maxConcurrent，但封顶 5；0 / 非法值回退 1 */
+  check('queueConcurrencyCap: 64 → 5（封顶）', queueConcurrencyCap(64) === 5, queueConcurrencyCap(64));
+  check('queueConcurrencyCap: 3 → 3（下载器设 3 就用 3）', queueConcurrencyCap(3) === 3, queueConcurrencyCap(3));
+  check('queueConcurrencyCap: 5 → 5', queueConcurrencyCap(5) === 5, queueConcurrencyCap(5));
+  check('queueConcurrencyCap: 1 → 1', queueConcurrencyCap(1) === 1, queueConcurrencyCap(1));
+  check('queueConcurrencyCap: 0 → 1', queueConcurrencyCap(0) === 1, queueConcurrencyCap(0));
+  check('queueConcurrencyCap: 负数 → 1', queueConcurrencyCap(-2) === 1, queueConcurrencyCap(-2));
+  check('queueConcurrencyCap: NaN → 1', queueConcurrencyCap(NaN) === 1, queueConcurrencyCap(NaN));
+  check('queueConcurrencyCap: undefined / null / 字符串 → 1', queueConcurrencyCap(undefined) === 1 && queueConcurrencyCap(null) === 1 && queueConcurrencyCap('abc') === 1 && queueConcurrencyCap('') === 1, [queueConcurrencyCap(undefined), queueConcurrencyCap(null), queueConcurrencyCap('abc'), queueConcurrencyCap('')]);
+  check('queueConcurrencyCap: Infinity → 1', queueConcurrencyCap(Infinity) === 1, queueConcurrencyCap(Infinity));
+  check('queueConcurrencyCap: 2.9 → 2；\'4\' → 4', queueConcurrencyCap(2.9) === 2 && queueConcurrencyCap('4') === 4, [queueConcurrencyCap(2.9), queueConcurrencyCap('4')]);
+
+  /* 「发送队列」开关持久化：默认开，只有明确的关闭值才关 */
+  check('parseSendQueuePref: 无存储默认开', parseSendQueuePref(null) === true && parseSendQueuePref(undefined) === true && parseSendQueuePref('') === true);
+  check('parseSendQueuePref: 1 / true 开', parseSendQueuePref('1') === true && parseSendQueuePref('true') === true);
+  check('parseSendQueuePref: 0 / false / off 关（忽略大小写空格）', parseSendQueuePref('0') === false && parseSendQueuePref('false') === false && parseSendQueuePref(' OFF ') === false);
+  check('parseSendQueuePref: 非法值回退开', parseSendQueuePref('garbage') === true, parseSendQueuePref('garbage'));
+  check('serializeSendQueuePref: 开=1 / 关=0，可往返解析', serializeSendQueuePref(true) === '1' && serializeSendQueuePref(false) === '0' && parseSendQueuePref(serializeSendQueuePref(false)) === false && parseSendQueuePref(serializeSendQueuePref(true)) === true);
+
+  /* 同目标继续 / 直接发送：已完成或仍在下载器里的 gid 不重复发送 */
+  const entries = [
+    { name: 'queued-new', sendState: 'queued' },
+    { name: 'queued-with-gid', sendState: 'queued', gid: 'g-x' },
+    { name: 'downloading', sendState: 'downloading', gid: 'g1' },
+    { name: 'waiting', sendState: 'waiting', gid: 'g2' },
+    { name: 'done', sendState: 'done', gid: 'g3' },
+    { name: 'error', sendState: 'error', gid: 'g4' },
+    { name: 'resolving', sendState: 'resolving' },
+    { name: 'idle' },
+  ];
+  check('isSendSettledOrInFlight: done / downloading+gid / waiting+gid 跳过', isSendSettledOrInFlight(entries[4]) && isSendSettledOrInFlight(entries[2]) && isSendSettledOrInFlight(entries[3]));
+  check('isSendSettledOrInFlight: queued / error / 无 gid 的 downloading 不跳过', !isSendSettledOrInFlight(entries[0]) && !isSendSettledOrInFlight(entries[5]) && !isSendSettledOrInFlight({ sendState: 'downloading' }) && !isSendSettledOrInFlight(entries[7]));
+  const directBatch = selectSendableEntries(entries).map((entry) => entry.name);
+  check('selectSendableEntries: 直接发送只选 queued 且无 gid 的条目，不含已完成 / 在下载 gid', directBatch.join(',') === 'queued-new', directBatch);
 } finally {
   globalThis.fetch = originalFetch;
 }

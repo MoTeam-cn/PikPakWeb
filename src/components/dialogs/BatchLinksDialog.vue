@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import { NAlert, NButton, NCheckbox, NInput, NInputNumber, NModal, NRadioButton, NRadioGroup, NSpin, useMessage } from 'naive-ui';
+import { NAlert, NButton, NCheckbox, NInput, NInputNumber, NModal, NRadioButton, NRadioGroup, NSpin, NSwitch, useMessage } from 'naive-ui';
 import { api, streamUrl } from '@/api/client';
 import type { PikPakFile } from '@/api/types';
 import { useUiStore, type DownloaderKey } from '@/stores/ui';
@@ -14,9 +14,14 @@ import {
   buildLinkList,
   downloadTextFile,
   fetchPikPakUserAgent,
+  isSendSettledOrInFlight,
+  parseSendQueuePref,
   pollDownloader,
   probeDownloader,
+  queueConcurrencyCap,
+  selectSendableEntries,
   sendTaskToDownloader,
+  serializeSendQueuePref,
   testDownloader,
   threadCountOf,
   type DownloaderConfig,
@@ -32,7 +37,9 @@ import {
 /**
  * 批量获取 / 批量发送：
  * 1) 选中的文件直接取直链；选中的文件夹递归展开成文件；
- * 2) 发送走前端队列：读取下载器并发上限与实时状态，空出一个槽位才为一个文件取 file.detail 的最新直链并推送；
+ * 2) 发送模式由「发送队列」开关决定（默认开，持久化）：
+ *    - 开：前端队列读取下载器并发上限（封顶 5）与实时状态，空出一个槽位才为一个文件取 file.detail 的最新直链并推送；
+ *    - 关：直接发送，不等空槽位，把当前待发送条目逐个取最新直链后全部交给下载器，由下载器自己排队；
  * 3) 复制链接 / 导出 IDM 列表时才批量解析直链；结果可导出 .txt，也可发送给 Gopeed / aria2 / Motrix。
  */
 const props = defineProps<{ show: boolean; files: PikPakFile[] }>();
@@ -78,6 +85,7 @@ const POLL_GRACE_MS = 6000;
 
 const CFG_KEYS: DownloaderKey[] = ['gopeed', 'aria2', 'motrix'];
 const NAME_FILTER_KEY = 'pikpak-edge.name-filter.v1';
+const SEND_QUEUE_KEY = 'pikpak-edge.send-queue.v1';
 
 interface NameFilterPrefs {
   enabled: boolean;
@@ -101,6 +109,19 @@ function loadNameFilterPrefs(): NameFilterPrefs {
 
 const savedNameFilter = loadNameFilterPrefs();
 
+function loadSendQueuePref(): boolean {
+  try {
+    return parseSendQueuePref(localStorage.getItem(SEND_QUEUE_KEY));
+  } catch {
+    return true;
+  }
+}
+
+/** 发送队列开关：默认开；关闭 = 一口气直接发送全部（由下载器自己排队） */
+const sendQueueEnabled = ref(loadSendQueuePref());
+/** 当前 / 上一轮发送采用的模式：queue = 队列补位，direct = 直接发送 */
+const runMode = ref<'queue' | 'direct'>(sendQueueEnabled.value ? 'queue' : 'direct');
+
 const stage = ref<RecordStage>('scanning');
 /** 扫描得到的全部文件（扩展名筛选的来源） */
 const allEntries = ref<BatchEntry[]>([]);
@@ -122,6 +143,8 @@ const activeTarget = ref<DownloaderKey | null>(null);
 const sendSummary = ref('');
 const queueNotice = ref('');
 const queueMax = ref(0);
+/** 探测到的下载器原始并发上限（队列上限封顶 5，用它提示封顶） */
+const queueDetectedMax = ref(0);
 const dlActiveCount = ref(0);
 const dlWaitingCount = ref(0);
 const queueEndedByStop = ref(false);
@@ -173,6 +196,13 @@ const queueProgress = computed(() => {
   return Math.round(sum / entries.value.length);
 });
 const targetLabel = computed(() => (activeTarget.value ? DOWNLOADER_LABELS[activeTarget.value] : ''));
+const isDirectRun = computed(() => runMode.value === 'direct');
+const runModeLabel = computed(() => (isDirectRun.value ? '直接发送' : '队列'));
+const queueStatusTitle = computed(() => {
+  if (sending.value) return runModeLabel.value + (isDirectRun.value ? '中' : '运行中') + ' · 请保持本页面打开';
+  if (queueEndedByStop.value) return runModeLabel.value + '已停止 · 已发送任务继续在下载器下载';
+  return runModeLabel.value + '已结束';
+});
 
 interface ExtOption {
   ext: string;
@@ -413,6 +443,8 @@ function prepareEntries(list: BatchEntry[]) {
   activeTarget.value = null;
   queueNotice.value = '';
   queueMax.value = 0;
+  queueDetectedMax.value = 0;
+  runMode.value = sendQueueEnabled.value ? 'queue' : 'direct';
   dlActiveCount.value = 0;
   dlWaitingCount.value = 0;
 }
@@ -452,6 +484,7 @@ async function start() {
   activeTarget.value = null;
   queueNotice.value = '';
   queueMax.value = 0;
+  queueDetectedMax.value = 0;
   dlActiveCount.value = 0;
   dlWaitingCount.value = 0;
   cfgTestMsg.value = '';
@@ -508,6 +541,14 @@ watch([nameFilterEnabled, nameFilterText], () => {
       NAME_FILTER_KEY,
       JSON.stringify({ enabled: nameFilterEnabled.value, text: nameFilterText.value }),
     );
+  } catch {
+    // localStorage 不可用时只对当前页面生效
+  }
+});
+
+watch(sendQueueEnabled, (value) => {
+  try {
+    localStorage.setItem(SEND_QUEUE_KEY, serializeSendQueuePref(value));
   } catch {
     // localStorage 不可用时只对当前页面生效
   }
@@ -693,7 +734,7 @@ function progressText(entry: BatchEntry): string {
 function sendLine(entry: BatchEntry): string {
   if (entry.sendState === 'queued') return '等待发送（轮到时再取最新链接）';
   if (entry.sendState === 'resolving') return '正在获取最新直链…';
-  if (entry.sendState === 'waiting') return '等待下载器槽位…';
+  if (entry.sendState === 'waiting') return isDirectRun.value ? '已交给下载器，排队等待下载…' : '等待下载器槽位…';
   if (entry.sendState === 'downloading') return progressText(entry);
   if (entry.sendState === 'done') return '下载完成';
   if (entry.sendState === 'error') return entry.sendError || '发送失败';
@@ -705,7 +746,7 @@ function sendLine(entry: BatchEntry): string {
 function entryBadge(entry: BatchEntry): { text: string; cls: string } {
   if (entry.sendState === 'queued') return { text: '排队中', cls: 'wait' };
   if (entry.sendState === 'resolving') return { text: '取链中', cls: 'wait' };
-  if (entry.sendState === 'waiting') return { text: '等待中', cls: 'wait' };
+  if (entry.sendState === 'waiting') return { text: isDirectRun.value ? '下载器排队' : '等待中', cls: 'wait' };
   if (entry.sendState === 'downloading') {
     return { text: entry.percent > 0 ? Math.floor(entry.percent) + '%' : '下载中', cls: 'run' };
   }
@@ -728,7 +769,7 @@ function stopQueue() {
   if (!sending.value) return;
   queueStop = true;
   queueEndedByStop.value = true;
-  queueNotice.value = '正在停止队列（已交给下载器的任务会继续下载）…';
+  queueNotice.value = '正在停止' + (isDirectRun.value ? '直接发送' : '队列') + '（已交给下载器的任务会继续下载）…';
 }
 
 function applyDownloaderPoll(snapshot: DownloaderPoll): void {
@@ -777,8 +818,11 @@ function trackedGids(): string[] {
 }
 
 /**
- * 队列式发送：按下载器当前并发上限与活跃/等待任务数只填满空闲槽位。
- * 每个文件轮到自己时才 file.detail 取最新直链并推送；有任务结束才补下一个，避免批量取链后过期。
+ * 批量发送：由「发送队列」开关决定模式。
+ * - 队列（开）：按下载器并发上限（封顶 5）与活跃/等待任务数只填满空闲槽位；
+ *   每个文件轮到自己时才 file.detail 取最新直链并推送，有任务结束才补下一个，避免批量取链后过期。
+ * - 直接发送（关）：不等空槽位，把当前待发送条目逐个取最新直链后全部交给下载器，由下载器自己排队；
+ *   之后仍轮询进度 / 状态，停止只停尚未发送的条目。
  */
 async function sendTo(key: DownloaderKey) {
   if (sending.value || busy.value) return;
@@ -789,9 +833,13 @@ async function sendTo(key: DownloaderKey) {
     return;
   }
   if (ready.every((entry) => entry.sendState === 'done')) {
-    message.info('本轮队列已全部完成；如需重新下载，请点「重新筛选」后再进入列表');
+    message.info('本轮发送已全部完成；如需重新下载，请点「重新筛选」后再进入列表');
     return;
   }
+
+  // 锁定本轮模式：发送中开关已禁用，这里再快照一次避免异步期间变化。
+  const directSend = !sendQueueEnabled.value;
+  runMode.value = directSend ? 'direct' : 'queue';
 
   // 同一目标再次点击（例如停止后继续、或重试失败 / 未发送项）：保留已完成和仍在下载器里的任务，不重复推送。
   // 切换下载器或重新筛选后则整批重来。
@@ -804,6 +852,7 @@ async function sendTo(key: DownloaderKey) {
   queueNotice.value = '';
   sendSummary.value = '';
   queueMax.value = 0;
+  queueDetectedMax.value = 0;
   dlActiveCount.value = 0;
   dlWaitingCount.value = 0;
 
@@ -819,6 +868,7 @@ async function sendTo(key: DownloaderKey) {
   // 发送前先探测下载器当前支持的参数 + 并发上限：
   // aria2/Motrix → max-concurrent-downloads + 默认 dir；Gopeed → maxRunning + protocolConfig.http 字段名。
   let maxConcurrent = 0;
+  let detectedMaxConcurrent = 0;
   try {
     const probe = await probeDownloader(key, config);
     if (probe.optionNames) config = { ...config, supportedOptions: probe.optionNames };
@@ -830,7 +880,9 @@ async function sendTo(key: DownloaderKey) {
       }
       config = { ...config, dir: probe.defaultDir };
     }
-    maxConcurrent = probe.maxConcurrent;
+    detectedMaxConcurrent = probe.maxConcurrent;
+    // 下载器设 3 就用 3；设 5 及以上前端队列最多用 5 个槽位（直接发送模式不使用槽位）。
+    maxConcurrent = queueConcurrencyCap(probe.maxConcurrent);
   } catch (err) {
     const msg = errorMessageOf(err);
     sending.value = false;
@@ -844,13 +896,11 @@ async function sendTo(key: DownloaderKey) {
     return;
   }
   queueMax.value = maxConcurrent;
+  queueDetectedMax.value = detectedMaxConcurrent;
 
   // 探测成功后才改动队列状态：探测失败时保留上一轮状态，方便直接重试。
   for (const entry of ready) {
-    if (resumeSameTarget) {
-      const inFlight = Boolean(entry.gid) && (entry.sendState === 'downloading' || entry.sendState === 'waiting');
-      if (entry.sendState === 'done' || inFlight) continue;
-    }
+    if (resumeSameTarget && isSendSettledOrInFlight(entry)) continue;
     entry.sendState = 'queued';
     entry.sendError = undefined;
     entry.gid = undefined;
@@ -862,6 +912,41 @@ async function sendTo(key: DownloaderKey) {
     entry.state = 'ok';
     entry.error = '';
   }
+
+  /** 为单个条目解析最新直链并推送给下载器；失败只标记该条目，不影响其余条目 */
+  const dispatchEntry = async (entry: BatchEntry): Promise<void> => {
+    entry.sendState = 'resolving';
+    try {
+      await resolveEntryLink(entry);
+    } catch (err) {
+      entry.sendState = 'error';
+      entry.sendError = errorMessageOf(err);
+      return;
+    }
+    if (queueStop || runSeq !== seq) return;
+    try {
+      entry.sendState = 'downloading';
+      entry.percent = 0;
+      entry.speed = 0;
+      entry.sentAt = Date.now();
+      const gid = await sendTaskToDownloader(key, config, {
+        url: urlFor(entry),
+        name: entry.name,
+        path: preservePath.value ? entry.path : entry.name,
+      });
+      if (!gid) {
+        entry.sendState = 'error';
+        entry.sendError = label + ' 未返回任务 ID，无法跟踪下载进度';
+      } else {
+        entry.gid = gid;
+        // 队列模式先乐观加一，下一轮 poll 会校正；直接发送不受槽位限制，不在这里计数。
+        if (!directSend) dlActiveCount.value = Math.min(queueMax.value || maxConcurrent, dlActiveCount.value + 1);
+      }
+    } catch (err) {
+      entry.sendState = 'error';
+      entry.sendError = errorMessageOf(err);
+    }
+  };
 
   let pollFailures = 0;
   let fatal = '';
@@ -890,46 +975,25 @@ async function sendTo(key: DownloaderKey) {
       applyDownloaderPoll(snapshot);
       if (queueStop || runSeq !== seq) break;
 
-      // 只占用真实空闲槽位：已在运行或排队的任务（包括其他来源的）都不算空闲。
-      const free = snapshot.freeSlots;
-      if (free > 0) {
-        const startable = entries.value
-          .filter((entry) => entry.sendState === 'queued' && !entry.gid)
-          .slice(0, free);
-        for (const entry of startable) {
+      if (directSend) {
+        // 直接发送：不等下载器空槽位，把本轮待发送的条目逐个解析最新直链后一次性全部交给下载器排队。
+        const pending = selectSendableEntries(entries.value);
+        for (const entry of pending) {
           if (queueStop || runSeq !== seq) break;
-          entry.sendState = 'resolving';
-          try {
-            await resolveEntryLink(entry);
-          } catch (err) {
-            entry.sendState = 'error';
-            entry.sendError = errorMessageOf(err);
-            continue;
-          }
-          if (queueStop || runSeq !== seq) break;
-          try {
-            entry.sendState = 'downloading';
-            entry.percent = 0;
-            entry.speed = 0;
-            entry.sentAt = Date.now();
-            const gid = await sendTaskToDownloader(key, config, {
-              url: urlFor(entry),
-              name: entry.name,
-              path: preservePath.value ? entry.path : entry.name,
-            });
-            if (!gid) {
-              entry.sendState = 'error';
-              entry.sendError = label + ' 未返回任务 ID，无法跟踪下载进度';
-            } else {
-              entry.gid = gid;
-              dlActiveCount.value = Math.min(queueMax.value || maxConcurrent, dlActiveCount.value + 1);
-            }
-          } catch (err) {
-            entry.sendState = 'error';
-            entry.sendError = errorMessageOf(err);
+          await dispatchEntry(entry);
+        }
+      } else {
+        // 队列模式：只占用真实空闲槽位（已按下载器 maxConcurrent、封顶 5 计算，其他来源的运行 / 等待任务也占位）。
+        const free = snapshot.freeSlots;
+        if (free > 0) {
+          const startable = selectSendableEntries(entries.value).slice(0, free);
+          for (const entry of startable) {
+            if (queueStop || runSeq !== seq) break;
+            await dispatchEntry(entry);
           }
         }
       }
+      if (queueStop || runSeq !== seq) break;
 
       const stillWorking = entries.value.some(
         (entry) =>
@@ -961,25 +1025,26 @@ async function sendTo(key: DownloaderKey) {
   const stats = queueStats.value;
   const unstarted = entries.value.filter((entry) => !entry.sendState).length;
   const continuing = stats.waiting + stats.downloading;
+  const modeWord = directSend ? '直接发送' : '队列';
   if (fatal) {
     sendSummary.value =
-      label + ' 队列已暂停：' + fatal + '（已完成 ' + stats.done + '，失败 ' + stats.failed +
+      label + ' ' + modeWord + '已暂停：' + fatal + '（已完成 ' + stats.done + '，失败 ' + stats.failed +
       '，未开始 ' + unstarted + (continuing ? '，仍在下载 ' + continuing : '') + '；已发送任务仍在下载器中继续）';
-    message.error(label + ' 队列已暂停：' + fatal);
+    message.error(label + ' ' + modeWord + '已暂停：' + fatal);
     if (/连不上|HTTP|密钥|接口|地址/.test(fatal)) showConfig.value = true;
   } else if (queueStop) {
     sendSummary.value =
-      label + ' 队列已停止：已完成 ' + stats.done + (stats.failed ? '，失败 ' + stats.failed : '') +
+      label + ' ' + modeWord + '已停止：已完成 ' + stats.done + (stats.failed ? '，失败 ' + stats.failed : '') +
       (continuing ? '，停止时仍有 ' + continuing + ' 个在下载器里继续' : '') + '，未开始 ' + unstarted;
-    message.warning('已停止 ' + label + ' 队列');
+    message.warning('已停止 ' + label + ' ' + modeWord);
   } else if (stats.failed === 0) {
-    sendSummary.value = label + ' 队列完成：成功 ' + stats.done + ' 个';
-    message.success('已全部发送并下载完成：' + stats.done + ' 个');
+    sendSummary.value = label + ' ' + modeWord + '完成：成功 ' + stats.done + ' 个';
+    message.success(directSend ? '直接发送完成：' + stats.done + ' 个已下载完成' : '已全部发送并下载完成：' + stats.done + ' 个');
   } else if (stats.done === 0) {
-    sendSummary.value = label + ' 队列结束：成功 0 个，失败 ' + stats.failed + ' 个';
-    message.error(label + ' 队列失败：' + (entries.value.find((entry) => entry.sendState === 'error')?.sendError || '未知错误'));
+    sendSummary.value = label + ' ' + modeWord + '结束：成功 0 个，失败 ' + stats.failed + ' 个';
+    message.error(label + ' ' + modeWord + '失败：' + (entries.value.find((entry) => entry.sendState === 'error')?.sendError || '未知错误'));
   } else {
-    sendSummary.value = label + ' 队列结束：成功 ' + stats.done + ' 个，失败 ' + stats.failed + ' 个';
+    sendSummary.value = label + ' ' + modeWord + '结束：成功 ' + stats.done + ' 个，失败 ' + stats.failed + ' 个';
     message.warning(label + '：成功 ' + stats.done + ' 个，失败 ' + stats.failed + ' 个');
   }
 }
@@ -1161,7 +1226,7 @@ function goSettings() {
             <span class="bt-filter-count">将处理 <b>{{ filteredCount }}</b> 个文件</span>
             <n-button size="small" type="primary" :disabled="!filteredCount" @click="goReady">下一步：进入列表</n-button>
           </div>
-          <p class="bt-filter-hint">进入列表时不会马上取全部直链：发送时由前端队列按下载器并发逐个获取最新链接；只有点「复制链接 / 导出 IDM 列表」时才批量解析。</p>
+          <p class="bt-filter-hint">进入列表时不会马上取全部直链：发送时按所选模式逐个获取最新链接（队列＝按下载器并发补位；直接发送＝逐个取链后一次性交给下载器排队）；只有点「复制链接 / 导出 IDM 列表」时才批量解析。</p>
         </div>
       </template>
 
@@ -1187,26 +1252,56 @@ function goSettings() {
           </span>
         </div>
 
+        <div class="bt-mode-row">
+          <span class="bt-mode-label">发送队列</span>
+          <n-switch
+            v-model:value="sendQueueEnabled"
+            size="small"
+            :disabled="sending"
+            aria-label="发送队列开关"
+          />
+          <span class="bt-mode-state">
+            {{ sendQueueEnabled ? '开 · 队列补位' : '关 · 直接发送全部' }}
+          </span>
+          <span class="bt-mode-hint">
+            <template v-if="sendQueueEnabled">
+              按下载器并发上限（最多 5 个槽位）逐个补位：每完成一个，才为下一个文件取最新直链并推送。
+            </template>
+            <template v-else>
+              不等空槽位：逐个取最新直链后把当前待发送的全部交给下载器，由下载器按自己的同时下载任务数排队。
+            </template>
+            发送中不可切换，选择保存在本浏览器。
+          </span>
+        </div>
+
         <div v-if="sending || hasQueueState" class="bt-queue">
           <div class="bt-queue-main">
             <div class="bt-queue-head">
-              <span class="bt-queue-title">{{ targetLabel ? targetLabel + ' ' : '' }}{{ sending ? '队列运行中 · 请保持本页面打开' : queueEndedByStop ? '队列已停止 · 已发送任务继续在下载器下载' : '队列已结束' }}</span>
-              <span class="bt-queue-dl">下载器：运行 {{ dlActiveCount }} / 上限 {{ queueMax || '—' }}<template v-if="dlWaitingCount"> · 等待 {{ dlWaitingCount }}</template></span>
+              <span class="bt-queue-title">{{ targetLabel ? targetLabel + ' ' : '' }}{{ queueStatusTitle }}</span>
+              <span v-if="isDirectRun" class="bt-queue-dl">
+                下载器：运行 {{ dlActiveCount }}<template v-if="dlWaitingCount"> · 排队 {{ dlWaitingCount }}</template>（直接发送，不受 5 个槽位限制）
+              </span>
+              <span v-else class="bt-queue-dl">
+                下载器：运行 {{ dlActiveCount }} / 队列上限 {{ queueMax || '—' }}<template v-if="queueMax && queueDetectedMax > queueMax">（下载器设置 {{ queueDetectedMax }}，封顶 5）</template><template v-if="dlWaitingCount"> · 等待 {{ dlWaitingCount }}</template>
+              </span>
             </div>
             <div class="bt-queue-stats">
               <span>已完成 <b>{{ queueStats.done }}</b></span>
               <span>下载中 <b>{{ queueStats.downloading }}</b></span>
-              <span v-if="queueStats.waiting">等待槽位 <b>{{ queueStats.waiting }}</b></span>
-              <span>排队 <b>{{ queueStats.queued + queueStats.resolving }}</b></span>
+              <span v-if="queueStats.waiting">{{ isDirectRun ? '下载器排队' : '等待槽位' }} <b>{{ queueStats.waiting }}</b></span>
+              <span>{{ isDirectRun ? '待发送' : '排队' }} <b>{{ queueStats.queued + queueStats.resolving }}</b></span>
               <span v-if="queueStats.failed" class="bt-queue-failed">失败 <b>{{ queueStats.failed }}</b></span>
               <span>总进度 <b>{{ queueProgress }}%</b></span>
             </div>
             <div class="bt-progress bt-queue-progress"><i :style="{ width: queueProgress + '%' }" /></div>
-            <div v-if="sending && dlWaitingCount" class="bt-queue-hint">
+            <div v-if="sending && isDirectRun" class="bt-queue-hint bt-queue-hint--info">
+              直接发送：{{ dlWaitingCount ? '已交给下载器的任务由下载器自行排队（当前排队 ' + dlWaitingCount + ' 个）' : '已交给下载器的任务由下载器自行排队' }}；本页只轮询进度，不再等空槽位。停止只停尚未发送的条目，已交给下载器的任务会继续下载。
+            </div>
+            <div v-else-if="sending && dlWaitingCount" class="bt-queue-hint">
               下载器里已有 {{ dlWaitingCount }} 个等待任务占用并发；老版本批量推送残留的排队任务会先占位，建议先在下载器里清理旧任务。
             </div>
           </div>
-          <n-button v-if="sending" size="tiny" secondary @click="stopQueue">停止队列</n-button>
+          <n-button v-if="sending" size="tiny" secondary @click="stopQueue">停止{{ isDirectRun ? '直接发送' : '队列' }}</n-button>
         </div>
         <n-alert v-if="queueNotice" type="warning" :bordered="false">{{ queueNotice }}</n-alert>
 
@@ -1250,7 +1345,11 @@ function goSettings() {
             选择该文件即可；也可以「复制链接」后用 任务 → 从剪贴板中添加批量下载。这两个按钮会先重新解析全部直链（列表上方有进度）再复制 / 导出。
           </p>
           <p>
-            <b>队列：</b>发送时先读取下载器的并发上限（aria2/Motrix：max-concurrent-downloads；Gopeed：maxRunning）和当前运行 / 等待任务数，只填满空闲并发。每完成一个才会为下一个文件重新取最新直链并推送，不会提前把整批链接塞进下载器排队。并发上限由下载器自身设置决定；如果下载器里已有旧版残留的大量等待任务，它们仍会占住并发，请先在下载器里清理。请保持本页面打开（关闭 / 刷新会停止补位，已交给下载器的任务继续下载）。
+            <b>发送队列（开关默认开，选择保存在本浏览器，发送中不可切换）：</b>
+            开＝前端队列按下载器并发补位——发送前读取下载器并发上限（aria2/Motrix：max-concurrent-downloads；Gopeed：maxRunning）和当前运行 / 等待任务数，队列并发取 min(下载器上限, 5) 且至少 1：下载器设 3 就用 3，设 5 及以上最多用 5。只填满空闲槽位，每完成一个才会为下一个文件重新取最新直链并推送，不会提前把整批链接塞进下载器排队；下载器里已有的运行 / 等待任务（含旧版残留）仍会占住并发，请先在下载器里清理。
+          </p>
+          <p>
+            <b>直接发送（关闭「发送队列」）：</b>不再等下载器空槽位，把当前待发送的条目逐个解析最新直链后一次性全部交给下载器，由下载器按它自己的「同时下载任务数」排队；直接发送不受前端 5 个槽位限制。本页仍会轮询更新进度 / 状态，停止只会停掉尚未发送的条目，已交给下载器的任务继续下载；已完成或已在下载的 gid 不会重复发送。请保持本页面打开（关闭 / 刷新会停止取链与补位，已交给下载器的任务继续下载）。
           </p>
           <p>
             <b>选链：</b>每次取链都会读取 file.detail，优先使用 medias 里最优的媒体链接（原画优先，其次分辨率 / 码率，编码器偏好 H.264 → HEVC → AV1 → VP9）；没有 medias 时退回 links / web_content_link。
@@ -1630,6 +1729,39 @@ function goSettings() {
   color: var(--app-text-3);
 }
 
+.bt-mode-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 7px 10px;
+  border: 1px solid var(--app-border);
+  border-radius: 8px;
+  background: var(--app-surface-muted);
+  color: var(--app-text-2);
+}
+
+.bt-mode-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--app-text);
+}
+
+.bt-mode-state {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--app-brand);
+  white-space: nowrap;
+}
+
+.bt-mode-hint {
+  flex: 1 1 300px;
+  min-width: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--app-text-3);
+}
+
 .bt-list {
   max-height: 290px;
   overflow-y: auto;
@@ -1804,6 +1936,10 @@ function goSettings() {
   font-size: 11px;
   line-height: 1.5;
   color: var(--app-warning, #d98a00);
+}
+
+.bt-queue-hint--info {
+  color: var(--app-text-2);
 }
 
 .bt-queue-stats {

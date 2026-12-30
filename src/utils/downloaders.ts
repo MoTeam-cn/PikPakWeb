@@ -625,6 +625,48 @@ export async function pollDownloader(
   return pollAria2(key, config, ids, maxConcurrent);
 }
 
+/** 批量发送前端队列的并发上限：下载器设 3 就用 3，设 5 及以上最多 5 */
+export const QUEUE_CONCURRENCY_CAP = 5;
+
+/**
+ * 把下载器探测到的 maxConcurrent 换算成前端队列实际使用的槽位数。
+ * 封顶 5（Math.max(1, Math.min(maxConcurrent, 5))）；0、负数、NaN、Infinity 等非法值回退 1。
+ */
+export function queueConcurrencyCap(maxConcurrent: unknown): number {
+  const n = Math.floor(Number(maxConcurrent));
+  if (!Number.isFinite(n) || n <= 0) return 1;
+  return Math.max(1, Math.min(n, QUEUE_CONCURRENCY_CAP));
+}
+
+/**
+ * 同一目标继续 / 重试时判断条目是否应跳过：已完成，或已交给下载器（有 gid）且仍在下载 / 排队。
+ * 已完成或仍在下载器里的 gid 不会重复发送。
+ */
+export function isSendSettledOrInFlight(entry: { sendState?: string; gid?: string }): boolean {
+  const inFlight = Boolean(entry.gid) && (entry.sendState === 'downloading' || entry.sendState === 'waiting');
+  return entry.sendState === 'done' || inFlight;
+}
+
+/**
+ * 当前还能交给下载器的条目：状态为 queued 且尚未拿到 gid。
+ * 队列模式取前 N 个填空闲槽位；直接发送模式一次性取全部（不受槽位限制）。
+ */
+export function selectSendableEntries<T extends { sendState?: string; gid?: string }>(entries: readonly T[]): T[] {
+  return entries.filter((entry) => entry.sendState === 'queued' && !entry.gid);
+}
+
+/** 「发送队列」开关的持久化值解析：默认开，只有明确的关闭值（0 / false / off）才返回 false */
+export function parseSendQueuePref(raw: string | null | undefined): boolean {
+  if (raw == null) return true;
+  const value = String(raw).trim().toLowerCase();
+  return value !== '0' && value !== 'false' && value !== 'off';
+}
+
+/** 把「发送队列」开关写成 localStorage 字符串（'1' 开 / '0' 关） */
+export function serializeSendQueuePref(enabled: boolean): string {
+  return enabled ? '1' : '0';
+}
+
 
 /**
  * IDM 导入用：一行一个 URL（CRLF），末尾换行。
