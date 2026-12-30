@@ -77,7 +77,6 @@ interface BatchEntry {
   sentAt?: number;
 }
 
-const MAX_FILES = 1000;
 const RESOLVE_CONCURRENCY = 4;
 const POLL_INTERVAL = 2000;
 const POLL_RETRY_LIMIT = 3;
@@ -136,7 +135,6 @@ const topError = ref('');
 const scanText = ref('');
 const resolvedCount = ref(0);
 const totalToResolve = ref(0);
-const truncated = ref(false);
 const sourceMode = ref<LinkMode>('direct');
 const sending = ref(false);
 const activeTarget = ref<DownloaderKey | null>(null);
@@ -285,19 +283,17 @@ function makeEntry(file: PikPakFile, path: string): BatchEntry {
   };
 }
 
-async function scanSelection(seq: number): Promise<{ files: BatchEntry[]; truncated: boolean }> {
+async function scanSelection(seq: number): Promise<BatchEntry[]> {
   const files: BatchEntry[] = [];
   const queue: Array<{ file: PikPakFile; path: string }> = props.files.map((file) => ({ file, path: file.name }));
-  let wasTruncated = false;
   let folderCount = 0;
   let cursor = 0;
 
   while (cursor < queue.length) {
-    if (seq !== runSeq) return { files, truncated: wasTruncated };
+    if (seq !== runSeq) return files;
     const current = queue[cursor++];
     if (!isFolder(current.file)) {
-      if (files.length < MAX_FILES) files.push(makeEntry(current.file, current.path));
-      else wasTruncated = true;
+      files.push(makeEntry(current.file, current.path));
       continue;
     }
 
@@ -310,15 +306,13 @@ async function scanSelection(seq: number): Promise<{ files: BatchEntry[]; trunca
         page_size: 200,
         page_token: pageToken || undefined,
       });
-      if (seq !== runSeq) return { files, truncated: wasTruncated };
+      if (seq !== runSeq) return files;
       for (const child of result.files) {
         const childPath = current.path + '/' + child.name;
         if (isFolder(child)) {
           queue.push({ file: child, path: childPath });
-        } else if (files.length < MAX_FILES) {
-          files.push(makeEntry(child, childPath));
         } else {
-          wasTruncated = true;
+          files.push(makeEntry(child, childPath));
         }
       }
       pageToken = result.next_page_token || '';
@@ -327,7 +321,7 @@ async function scanSelection(seq: number): Promise<{ files: BatchEntry[]; trunca
 
     scanText.value = '已展开 ' + folderCount + ' 个文件夹，找到 ' + files.length + ' 个文件…';
   }
-  return { files, truncated: wasTruncated };
+  return files;
 }
 
 /** 取某一个文件此刻的最新直链：每次调用 file.detail，扫描时列表里带的旧链接只在详情失败时兜底 */
@@ -479,7 +473,6 @@ async function start() {
   selectedExts.value = [];
   resolvedCount.value = 0;
   totalToResolve.value = 0;
-  truncated.value = false;
   sendSummary.value = '';
   activeTarget.value = null;
   queueNotice.value = '';
@@ -500,8 +493,7 @@ async function start() {
   try {
     const scanned = await scanSelection(seq);
     if (seq !== runSeq) return;
-    truncated.value = scanned.truncated;
-    allEntries.value = scanned.files;
+    allEntries.value = scanned;
     if (!allEntries.value.length) {
       topError.value = '没有找到可获取链接的文件（空文件夹或不支持的项目）';
       stage.value = 'ready';
@@ -510,11 +502,11 @@ async function start() {
     resetExtFilter();
     // 单个文件没有必要先选扩展名；文件夹 / 多选先展示筛选步骤。
     if (
-      scanned.files.length === 1 &&
+      scanned.length === 1 &&
       !props.files.some((file) => isFolder(file)) &&
-      !blockedNameIdSet.value.has(scanned.files[0].id)
+      !blockedNameIdSet.value.has(scanned[0].id)
     ) {
-      prepareEntries(scanned.files.slice());
+      prepareEntries(scanned.slice());
       stage.value = 'ready';
     } else {
       stage.value = 'filter';
@@ -1169,14 +1161,10 @@ function goSettings() {
 
       <n-alert v-if="topError" type="warning" :bordered="false">{{ topError }}</n-alert>
 
-      <n-alert v-if="truncated" type="warning" :bordered="false">
-        选中的内容超过 {{ MAX_FILES }} 个文件的上限，只显示前 {{ MAX_FILES }} 个。建议分批操作。
-      </n-alert>
-
       <template v-if="stage === 'filter'">
         <div class="bt-filter">
           <div class="bt-filter-title">
-            共找到 <b>{{ allEntries.length }}</b> 个文件{{ truncated ? '（超过上限，仅取前 ' + MAX_FILES + ' 个）' : '' }}。勾选要处理的文件类型：
+            共找到 <b>{{ allEntries.length }}</b> 个文件。勾选要处理的文件类型：
           </div>
           <div class="bt-exts">
             <n-checkbox
