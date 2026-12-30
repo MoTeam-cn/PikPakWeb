@@ -285,11 +285,19 @@ export interface DownloaderProbe {
   optionNames?: string[];
   /** 下载器当前默认下载目录（Gopeed downloadDir / aria2 全局 dir） */
   defaultDir: string;
+  /** 可同时下载数：aria2 max-concurrent-downloads；Gopeed maxRunning */
+  maxConcurrent: number;
 }
 
 function optionNamesOf(value: unknown): string[] | undefined {
   if (!value || typeof value !== 'object') return undefined;
   return Object.keys(value as Record<string, unknown>);
+}
+
+/** 读取下载器上报的并发上限；缺失或非法时用回退值（aria2 默认 5，Gopeed 保守取 1） */
+function positiveIntOf(value: unknown, fallback: number): number {
+  const n = Math.floor(Number(value));
+  return Number.isFinite(n) && n > 0 ? n : fallback;
 }
 
 /** 发送前探测下载器当前支持的参数；只把它支持的选项写进任务，避免 -32602 / aria2_option_unsupported */
@@ -304,16 +312,18 @@ export async function probeDownloader(key: DownloaderKey, config: DownloaderConf
     return {
       optionNames: optionNamesOf(httpConfig),
       defaultDir: typeof cfg.downloadDir === 'string' ? cfg.downloadDir.trim() : '',
+      maxConcurrent: positiveIntOf(cfg.maxRunning, 1),
     };
   }
   const endpoint = aria2Endpoint(config.url);
   const token = config.token.trim();
   const all = (await aria2Call(key, endpoint, token, 'aria2.getGlobalOption', [])) as unknown;
-  if (!all || typeof all !== 'object') return { optionNames: undefined, defaultDir: '' };
+  if (!all || typeof all !== 'object') return { optionNames: undefined, defaultDir: '', maxConcurrent: 5 };
   const options = all as Record<string, unknown>;
   return {
     optionNames: Object.keys(options),
     defaultDir: String(options.dir || '').trim(),
+    maxConcurrent: positiveIntOf(options['max-concurrent-downloads'], 5),
   };
 }
 
@@ -355,7 +365,7 @@ export async function sendTaskToDownloader(
   key: DownloaderKey,
   config: DownloaderConfig,
   task: DownloaderTask,
-): Promise<void> {
+): Promise<string> {
   if (!task.url) throw new Error('链接为空');
   const token = config.token.trim();
   const relPath = (task.path || task.name || '').replace(/\\/g, '/').replace(/^\/+/, '');
@@ -379,11 +389,11 @@ export async function sendTaskToDownloader(
     }
     const req: Record<string, unknown> = { url: task.url };
     if (userAgent && optionSupported(config, 'userAgent')) req.extra = { header: { 'User-Agent': userAgent } };
-    await gopeedRequest(config, '/api/v1/tasks', {
+    const created = await gopeedRequest<string>(config, '/api/v1/tasks', {
       method: 'POST',
       body: JSON.stringify({ req, opts }),
     });
-    return;
+    return created == null ? '' : String(created);
   }
 
   // aria2 / Motrix：out 只能是单个普通文件名（带目录会报 -32602）。
@@ -405,8 +415,216 @@ export async function sendTaskToDownloader(
     if (optionSupported(config, 'min-split-size')) options['min-split-size'] = '1M';
   }
   if (userAgent && optionSupported(config, 'user-agent')) options['user-agent'] = userAgent;
-  await aria2Call(key, endpoint, token, 'aria2.addUri', [[task.url], options]);
+  const gid = await aria2Call(key, endpoint, token, 'aria2.addUri', [[task.url], options]);
+  return gid == null ? '' : String(gid);
 }
+
+export type DownloaderTaskPhase = 'active' | 'waiting' | 'paused' | 'done' | 'error' | 'unknown';
+
+export interface DownloaderTaskProgress {
+  phase: DownloaderTaskPhase;
+  /** 0-100 */
+  percent: number;
+  downloaded: number;
+  total: number;
+  speed: number;
+  error?: string;
+}
+
+export interface DownloaderPoll {
+  maxConcurrent: number;
+  /** 下载器里当前正在下载的任务数（包括不是本队列发起的任务） */
+  activeCount: number;
+  /** 下载器里排队占位、尚未开始的任务数（排除 paused） */
+  waitingCount: number;
+  /** 可立即再添加的本队列下载数（已扣除运行 + 等待占位） */
+  freeSlots: number;
+  /** 以 tracked gid 为键；每个 tracked id 都有条目 */
+  tasks: Record<string, DownloaderTaskProgress>;
+}
+
+function numberOrZero(value: unknown): number {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+function progressOf(
+  completed: number,
+  total: number,
+  speed: number,
+  phase: DownloaderTaskPhase,
+  error?: string,
+): DownloaderTaskProgress {
+  const percent = total > 0 ? Math.max(0, Math.min(100, Math.round((completed / total) * 1000) / 10)) : 0;
+  return { phase, percent: phase === 'done' ? 100 : percent, downloaded: completed, total, speed, error };
+}
+
+function errorTextOf(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+interface Aria2StatusLike {
+  gid?: string;
+  status?: string;
+  completedLength?: string | number;
+  totalLength?: string | number;
+  downloadSpeed?: string | number;
+  errorCode?: string | number;
+  errorMessage?: string;
+}
+
+function aria2PhaseOf(status: unknown): DownloaderTaskPhase {
+  if (status === 'active') return 'active';
+  if (status === 'waiting') return 'waiting';
+  if (status === 'paused') return 'paused';
+  if (status === 'complete') return 'done';
+  if (status === 'error' || status === 'removed') return 'error';
+  return 'unknown';
+}
+
+function aria2ProgressOf(item: Aria2StatusLike, fallbackPhase: DownloaderTaskPhase): DownloaderTaskProgress {
+  const mapped = aria2PhaseOf(item.status);
+  const phase = mapped === 'unknown' ? fallbackPhase : mapped;
+  let error: string | undefined;
+  if (phase === 'error') {
+    if (item.errorMessage) error = item.errorMessage;
+    else if (item.status === 'removed') error = '任务已被移除';
+    else error = 'aria2 返回错误' + (item.errorCode ? '（' + item.errorCode + '）' : '');
+  } else if (phase === 'paused') {
+    error = '任务已暂停';
+  }
+  return progressOf(
+    numberOrZero(item.completedLength),
+    numberOrZero(item.totalLength),
+    numberOrZero(item.downloadSpeed),
+    phase,
+    error,
+  );
+}
+
+async function pollAria2(
+  key: DownloaderKey,
+  config: DownloaderConfig,
+  trackedIds: string[],
+  maxConcurrent: number,
+): Promise<DownloaderPoll> {
+  const endpoint = aria2Endpoint(config.url);
+  const token = config.token.trim();
+  const results = await Promise.all([
+    aria2Call(key, endpoint, token, 'aria2.tellActive', []),
+    aria2Call(key, endpoint, token, 'aria2.tellWaiting', [0, 1000]),
+  ]);
+  const active = Array.isArray(results[0]) ? (results[0] as Aria2StatusLike[]) : [];
+  const waiting = Array.isArray(results[1]) ? (results[1] as Aria2StatusLike[]) : [];
+  const tasks: Record<string, DownloaderTaskProgress> = {};
+  for (const item of active) {
+    if (item.gid) tasks[item.gid] = aria2ProgressOf(item, 'active');
+  }
+  for (const item of waiting) {
+    if (item.gid) tasks[item.gid] = aria2ProgressOf(item, 'waiting');
+  }
+  const waitingCount = waiting.filter((item) => item.status !== 'paused').length;
+
+  const missing = trackedIds.filter((id) => !tasks[id]);
+  await Promise.all(
+    missing.map(async (id) => {
+      try {
+        const result = await aria2Call(key, endpoint, token, 'aria2.tellStatus', [id]);
+        if (result && typeof result === 'object') {
+          tasks[id] = aria2ProgressOf(result as Aria2StatusLike, 'unknown');
+        } else {
+          tasks[id] = progressOf(0, 0, 0, 'unknown', 'aria2 未返回任务状态');
+        }
+      } catch (err) {
+        tasks[id] = progressOf(0, 0, 0, 'unknown', errorTextOf(err));
+      }
+    }),
+  );
+
+  const activeCount = active.length;
+  return {
+    maxConcurrent,
+    activeCount,
+    waitingCount,
+    freeSlots: Math.max(0, maxConcurrent - activeCount - waitingCount),
+    tasks,
+  };
+}
+
+interface GopeedTaskLike {
+  id?: string;
+  status?: string;
+  size?: number;
+  progress?: { downloaded?: number; speed?: number } | null;
+  meta?: { res?: { size?: number } | null } | null;
+}
+
+function gopeedPhaseOf(status: unknown): DownloaderTaskPhase {
+  if (status === 'running') return 'active';
+  if (status === 'wait' || status === 'ready') return 'waiting';
+  if (status === 'pause') return 'paused';
+  if (status === 'done') return 'done';
+  if (status === 'error') return 'error';
+  return 'unknown';
+}
+
+function gopeedProgressOf(task: GopeedTaskLike): DownloaderTaskProgress {
+  const phase = gopeedPhaseOf(task.status);
+  const downloaded = numberOrZero(task.progress?.downloaded);
+  const total = numberOrZero(task.size) || numberOrZero(task.meta?.res?.size);
+  const speed = numberOrZero(task.progress?.speed);
+  let error: string | undefined;
+  if (phase === 'error') error = 'Gopeed 任务失败';
+  else if (phase === 'paused') error = '任务已暂停';
+  return progressOf(downloaded, total, speed, phase, error);
+}
+
+async function pollGopeed(
+  config: DownloaderConfig,
+  trackedIds: string[],
+  maxConcurrent: number,
+): Promise<DownloaderPoll> {
+  const raw = await gopeedRequest<GopeedTaskLike[]>(config, '/api/v1/tasks');
+  const list = Array.isArray(raw) ? raw : [];
+  const tasks: Record<string, DownloaderTaskProgress> = {};
+  let activeCount = 0;
+  let waitingCount = 0;
+  for (const task of list) {
+    if (!task || !task.id) continue;
+    const progress = gopeedProgressOf(task);
+    tasks[task.id] = progress;
+    if (progress.phase === 'active') activeCount++;
+    else if (progress.phase === 'waiting') waitingCount++;
+  }
+  for (const id of trackedIds) {
+    if (!tasks[id]) {
+      tasks[id] = progressOf(0, 0, 0, 'unknown', 'Gopeed 中找不到该任务（可能已被删除）');
+    }
+  }
+  return {
+    maxConcurrent,
+    activeCount,
+    waitingCount,
+    freeSlots: Math.max(0, maxConcurrent - activeCount - waitingCount),
+    tasks,
+  };
+}
+
+/**
+ * 读取下载器当前状态：正在下载的数量、排队占位、并发上限和指定任务的进度。
+ * 仅用下载器自身的 RPC/REST 数据，不依赖浏览器里之前发送过的列表。
+ */
+export async function pollDownloader(
+  key: DownloaderKey,
+  config: DownloaderConfig,
+  trackedIds: string[],
+  maxConcurrent: number,
+): Promise<DownloaderPoll> {
+  const ids = Array.from(new Set(trackedIds.filter(Boolean)));
+  if (key === 'gopeed') return pollGopeed(config, ids, maxConcurrent);
+  return pollAria2(key, config, ids, maxConcurrent);
+}
+
 
 /**
  * IDM 导入用：一行一个 URL（CRLF），末尾换行。

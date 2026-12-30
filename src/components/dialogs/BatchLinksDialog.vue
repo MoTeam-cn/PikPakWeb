@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { NAlert, NButton, NCheckbox, NInput, NInputNumber, NModal, NRadioButton, NRadioGroup, NSpin, useMessage } from 'naive-ui';
 import { api, streamUrl } from '@/api/client';
@@ -14,19 +14,21 @@ import {
   buildLinkList,
   downloadTextFile,
   fetchPikPakUserAgent,
+  pollDownloader,
   probeDownloader,
   sendTaskToDownloader,
   testDownloader,
   threadCountOf,
   type DownloaderConfig,
+  type DownloaderPoll,
   type DownloaderTask,
 } from '@/utils/downloaders';
 
 /**
  * 批量获取 / 批量发送：
  * 1) 选中的文件直接取直链；选中的文件夹递归展开成文件；
- * 2) 没有现成直链的用 file.detail 逐条补充（并发 4）；
- * 3) 结果可复制成 IDM 文本列表、导出 .txt，也可直接发送给 Gopeed / aria2 / Motrix。
+ * 2) 发送走前端队列：读取下载器并发上限与实时状态，空出一个槽位才为一个文件取 file.detail 的最新直链并推送；
+ * 3) 复制链接 / 导出 IDM 列表时才批量解析直链；结果可导出 .txt，也可发送给 Gopeed / aria2 / Motrix。
  */
 const props = defineProps<{ show: boolean; files: PikPakFile[] }>();
 const emit = defineEmits<{ (event: 'update:show', value: boolean): void }>();
@@ -37,7 +39,7 @@ const ui = useUiStore();
 
 type LinkMode = 'direct' | 'proxy';
 type RecordStage = 'scanning' | 'filter' | 'resolving' | 'ready';
-type SendState = 'pending' | 'ok' | 'error';
+type SendState = 'queued' | 'resolving' | 'waiting' | 'downloading' | 'done' | 'error';
 
 interface BatchEntry {
   id: string;
@@ -54,11 +56,20 @@ interface BatchEntry {
   error: string;
   sendState?: SendState;
   sendError?: string;
+  /** 下载器返回的 gid / Gopeed 任务 id（轮询用） */
+  gid?: string;
+  /** 下载进度 0-100 与速度（字节/秒） */
+  percent: number;
+  speed: number;
+  /** 交给下载器的时刻：轮询暂时查不到任务时的宽限期 */
+  sentAt?: number;
 }
 
 const MAX_FILES = 1000;
 const RESOLVE_CONCURRENCY = 4;
-const SEND_CONCURRENCY = 3;
+const POLL_INTERVAL = 2000;
+const POLL_RETRY_LIMIT = 3;
+const POLL_GRACE_MS = 6000;
 
 const CFG_KEYS: DownloaderKey[] = ['gopeed', 'aria2', 'motrix'];
 
@@ -78,6 +89,13 @@ const sourceMode = ref<LinkMode>('direct');
 const sending = ref(false);
 const activeTarget = ref<DownloaderKey | null>(null);
 const sendSummary = ref('');
+const queueNotice = ref('');
+const queueMax = ref(0);
+const dlActiveCount = ref(0);
+const dlWaitingCount = ref(0);
+const queueEndedByStop = ref(false);
+/** 用户请求停止当前队列（已交给下载器的任务继续在下载器中下载） */
+let queueStop = false;
 
 /** 对话框内的下载器配置面板 */
 const showConfig = ref(false);
@@ -91,11 +109,38 @@ const siteUa = ref('');
 let runSeq = 0;
 
 const busy = computed(() => stage.value === 'scanning' || stage.value === 'resolving');
-const readyEntries = computed(() =>
-  stage.value === 'ready' ? entries.value.filter((entry) => entry.state === 'ok' && entry.link) : [],
-);
-const okCount = computed(() => entries.value.filter((entry) => entry.state === 'ok').length);
-const failedCount = computed(() => entries.value.length - okCount.value);
+const readyEntries = computed(() => (stage.value === 'ready' ? entries.value : []));
+const linkOkCount = computed(() => entries.value.filter((entry) => Boolean(entry.link)).length);
+const linkFailCount = computed(() => entries.value.filter((entry) => entry.state === 'error').length);
+const hasQueueState = computed(() => entries.value.some((entry) => entry.sendState !== undefined));
+
+const queueStats = computed(() => {
+  let queued = 0;
+  let resolving = 0;
+  let waiting = 0;
+  let downloading = 0;
+  let done = 0;
+  let failed = 0;
+  for (const entry of entries.value) {
+    if (entry.sendState === 'queued') queued++;
+    else if (entry.sendState === 'resolving') resolving++;
+    else if (entry.sendState === 'waiting') waiting++;
+    else if (entry.sendState === 'downloading') downloading++;
+    else if (entry.sendState === 'done') done++;
+    else if (entry.sendState === 'error') failed++;
+  }
+  return { queued, resolving, waiting, downloading, done, failed };
+});
+
+const queueProgress = computed(() => {
+  if (!entries.value.length) return 0;
+  let sum = 0;
+  for (const entry of entries.value) {
+    if (!entry.sendState) continue;
+    sum += entry.sendState === 'done' ? 100 : entry.percent;
+  }
+  return Math.round(sum / entries.value.length);
+});
 const targetLabel = computed(() => (activeTarget.value ? DOWNLOADER_LABELS[activeTarget.value] : ''));
 
 interface ExtOption {
@@ -156,6 +201,8 @@ function makeEntry(file: PikPakFile, path: string): BatchEntry {
     mediaLabel: '',
     state: 'ok',
     error: '',
+    percent: 0,
+    speed: 0,
   };
 }
 
@@ -204,37 +251,42 @@ async function scanSelection(seq: number): Promise<{ files: BatchEntry[]; trunca
   return { files, truncated: wasTruncated };
 }
 
+/** 取某一个文件此刻的最新直链：每次调用 file.detail，扫描时列表里带的旧链接只在详情失败时兜底 */
+async function resolveEntryLink(entry: BatchEntry): Promise<void> {
+  let detail: PikPakFile | null = null;
+  let detailError: unknown = null;
+  try {
+    detail = await api.fileDetail(entry.id);
+  } catch (err) {
+    detailError = err;
+  }
+  // medias 优先（原画 → 分辨率 → 编码器 → 码率），没有时退回 links / web_content_link。
+  const picked = (detail ? pickDownloadLink(detail) : null) || pickDownloadLink(entry.file);
+  const link = picked?.url || pickLink(entry.file);
+  if (!link) {
+    if (detailError) throw detailError instanceof Error ? detailError : new Error(String(detailError));
+    throw new Error('未拿到可用直链（可能已过期）');
+  }
+  entry.link = absoluteLink(link);
+  entry.mediaLabel = picked?.source === 'medias' ? picked.label : '';
+  entry.state = 'ok';
+  entry.error = '';
+}
+
+/** 只用于复制链接 / 导出 IDM：显式把全部直链重新取一遍 */
 async function resolveLinks(seq: number): Promise<void> {
   let cursor = 0;
+  totalToResolve.value = entries.value.length;
   resolvedCount.value = 0;
   const worker = async () => {
     while (cursor < entries.value.length) {
       if (seq !== runSeq) return;
       const entry = entries.value[cursor++];
       try {
-        // 发送/下载优先用 file.detail 的 medias：原画优先，再按画质与编码器挑最优版本。
-        // web_content_link 可能是限速的预览链，只在没有 medias / links 时兜底。
-        let picked = pickDownloadLink(entry.file);
-        if (!picked || picked.source !== 'medias') {
-          try {
-            const detail = await api.fileDetail(entry.id);
-            picked = pickDownloadLink(detail) || picked;
-          } catch (err) {
-            // 详情失败时退回列表里已有的链接，不把整条判失败
-            if (!picked) throw err;
-          }
-        }
-        const link = picked?.url || pickLink(entry.file);
-        if (link) {
-          entry.link = absoluteLink(link);
-          entry.mediaLabel = picked?.source === 'medias' ? picked.label : '';
-          entry.state = 'ok';
-          entry.error = '';
-        } else {
-          entry.state = 'error';
-          entry.error = '未拿到可用直链（可能已过期）';
-        }
+        await resolveEntryLink(entry);
       } catch (err) {
+        entry.link = '';
+        entry.mediaLabel = '';
         entry.state = 'error';
         entry.error = err instanceof Error ? err.message : String(err);
       }
@@ -243,6 +295,28 @@ async function resolveLinks(seq: number): Promise<void> {
   };
   const workers = Array.from({ length: Math.min(RESOLVE_CONCURRENCY, entries.value.length) }, () => worker());
   await Promise.all(workers);
+}
+
+/** 在准备复制 / 导出前，把整份列表的直链重新解析一遍 */
+async function resolveAllLinks(): Promise<boolean> {
+  if (sending.value || busy.value || !entries.value.length) return false;
+  const seq = runSeq;
+  topError.value = '';
+  for (const entry of entries.value) {
+    entry.link = '';
+    entry.mediaLabel = '';
+    entry.state = 'ok';
+    entry.error = '';
+  }
+  stage.value = 'resolving';
+  try {
+    await resolveLinks(seq);
+  } catch (err) {
+    if (seq === runSeq) topError.value = err instanceof Error ? err.message : String(err);
+  }
+  if (seq !== runSeq) return false;
+  stage.value = 'ready';
+  return true;
 }
 
 function resetExtFilter() {
@@ -274,30 +348,28 @@ function prepareEntries(list: BatchEntry[]) {
     entry.mediaLabel = '';
     entry.sendState = undefined;
     entry.sendError = undefined;
+    entry.gid = undefined;
+    entry.percent = 0;
+    entry.speed = 0;
+    entry.sentAt = undefined;
   }
   totalToResolve.value = list.length;
   resolvedCount.value = 0;
   sendSummary.value = '';
   activeTarget.value = null;
+  queueNotice.value = '';
+  queueMax.value = 0;
+  dlActiveCount.value = 0;
+  dlWaitingCount.value = 0;
 }
 
-/** 从筛选步骤进入解析（同一 runSeq 内） */
-async function startResolve() {
+/** 从筛选步骤进入发送列表：不提前取链，发送/导出时按需取 */
+function goReady() {
   if (stage.value !== 'filter') return;
   const picked = allEntries.value.filter((entry) => selectedExts.value.includes(entry.ext));
   if (!picked.length) return;
   prepareEntries(picked.slice());
-  stage.value = 'resolving';
-  const seq = runSeq;
-  try {
-    await resolveLinks(seq);
-    if (seq !== runSeq) return;
-    stage.value = 'ready';
-  } catch (err) {
-    if (seq !== runSeq) return;
-    topError.value = err instanceof Error ? err.message : String(err);
-    stage.value = 'ready';
-  }
+  stage.value = 'ready';
 }
 
 function backToFilter() {
@@ -306,7 +378,7 @@ function backToFilter() {
   entries.value = [];
   sendSummary.value = '';
   activeTarget.value = null;
-
+  queueNotice.value = '';
 }
 
 async function start() {
@@ -322,6 +394,10 @@ async function start() {
   truncated.value = false;
   sendSummary.value = '';
   activeTarget.value = null;
+  queueNotice.value = '';
+  queueMax.value = 0;
+  dlActiveCount.value = 0;
+  dlWaitingCount.value = 0;
   cfgTestMsg.value = '';
   sourceMode.value = ui.downloadSource === 'proxy' && ui.proxyDownload ? 'proxy' : 'direct';
   void loadSiteUa();
@@ -346,9 +422,6 @@ async function start() {
     // 单个文件没有必要先选扩展名；文件夹 / 多选先展示筛选步骤。
     if (scanned.files.length === 1 && !props.files.some((file) => isFolder(file))) {
       prepareEntries(scanned.files.slice());
-      stage.value = 'resolving';
-      await resolveLinks(seq);
-      if (seq !== runSeq) return;
       stage.value = 'ready';
     } else {
       stage.value = 'filter';
@@ -368,6 +441,15 @@ watch(
   },
   { immediate: true },
 );
+
+function onBeforeUnload(event: BeforeUnloadEvent) {
+  if (!sending.value) return;
+  event.preventDefault();
+  event.returnValue = '';
+}
+
+onMounted(() => window.addEventListener('beforeunload', onBeforeUnload));
+onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload));
 
 function urlFor(entry: BatchEntry): string {
   if (!entry.link) return '';
@@ -504,45 +586,157 @@ async function testCfg() {
 }
 
 async function copyAll() {
-  const tasks = tasksOf(readyEntries.value);
-  if (!tasks.length) return;
-  const ok = await copyText(buildLinkList(tasks));
-  if (ok) message.success('已复制 ' + tasks.length + ' 条链接');
+  if (sending.value || busy.value || !entries.value.length) return;
+  if (!(await resolveAllLinks())) return;
+  const items = entries.value.filter((entry) => entry.link);
+  if (!items.length) {
+    message.error('没有可复制的链接');
+    return;
+  }
+  const ok = await copyText(buildLinkList(tasksOf(items)));
+  if (ok) message.success('已复制 ' + items.length + ' 条链接');
   else message.error('复制失败，请检查浏览器剪贴板权限');
+  const missing = entries.value.length - items.length;
+  if (missing > 0) message.warning('有 ' + missing + ' 个文件未取到链接');
 }
 
-function exportIdm() {
-  const tasks = tasksOf(readyEntries.value);
-  if (!tasks.length) return;
-  downloadTextFile('idm-links.txt', buildLinkList(tasks));
-  message.success('已导出 ' + tasks.length + ' 条链接（IDM 从文本文件导入）');
+async function exportIdm() {
+  if (sending.value || busy.value || !entries.value.length) return;
+  if (!(await resolveAllLinks())) return;
+  const items = entries.value.filter((entry) => entry.link);
+  if (!items.length) {
+    message.error('没有可导出的链接');
+    return;
+  }
+  downloadTextFile('idm-links.txt', buildLinkList(tasksOf(items)));
+  message.success('已导出 ' + items.length + ' 条链接（IDM 从文本文件导入）');
+  const missing = entries.value.length - items.length;
+  if (missing > 0) message.warning('有 ' + missing + ' 个文件未取到链接');
+}
+
+function progressText(entry: BatchEntry): string {
+  const head = entry.percent > 0 ? entry.percent.toFixed(0) + '%' : '下载中';
+  return entry.speed > 0 ? head + ' · ' + formatBytes(entry.speed) + '/s' : head;
 }
 
 function sendLine(entry: BatchEntry): string {
-  const label = targetLabel.value || '下载器';
-  if (entry.sendState === 'pending') return '正在发送到 ' + label + '…';
-  if (entry.sendState === 'ok') return '已发送到 ' + label;
-  if (entry.sendState === 'error') return label + '：' + (entry.sendError || '发送失败');
+  if (entry.sendState === 'queued') return '等待发送（轮到时再取最新链接）';
+  if (entry.sendState === 'resolving') return '正在获取最新直链…';
+  if (entry.sendState === 'waiting') return '等待下载器槽位…';
+  if (entry.sendState === 'downloading') return progressText(entry);
+  if (entry.sendState === 'done') return '下载完成';
+  if (entry.sendState === 'error') return entry.sendError || '发送失败';
+  if (entry.state === 'error') return entry.error;
+  if (entry.link) return '已解析链接';
   return '';
 }
 
+function entryBadge(entry: BatchEntry): { text: string; cls: string } {
+  if (entry.sendState === 'queued') return { text: '排队中', cls: 'wait' };
+  if (entry.sendState === 'resolving') return { text: '取链中', cls: 'wait' };
+  if (entry.sendState === 'waiting') return { text: '等待中', cls: 'wait' };
+  if (entry.sendState === 'downloading') {
+    return { text: entry.percent > 0 ? Math.floor(entry.percent) + '%' : '下载中', cls: 'run' };
+  }
+  if (entry.sendState === 'done') return { text: '已完成', cls: 'ok' };
+  if (entry.sendState === 'error') return { text: '失败', cls: 'bad' };
+  if (entry.state === 'error') return { text: '失败', cls: 'bad' };
+  if (entry.link) return { text: '已解析', cls: 'ok' };
+  return { text: '待发送', cls: 'wait' };
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+function errorMessageOf(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+function stopQueue() {
+  if (!sending.value) return;
+  queueStop = true;
+  queueEndedByStop.value = true;
+  queueNotice.value = '正在停止队列（已交给下载器的任务会继续下载）…';
+}
+
+function applyDownloaderPoll(snapshot: DownloaderPoll): void {
+  const now = Date.now();
+  for (const entry of entries.value) {
+    if (!entry.gid) continue;
+    const task = snapshot.tasks[entry.gid];
+    if (!task) continue;
+    if (task.phase === 'done') {
+      entry.sendState = 'done';
+      entry.percent = 100;
+      entry.speed = 0;
+      entry.sendError = '';
+    } else if (task.phase === 'error') {
+      entry.sendState = 'error';
+      entry.speed = 0;
+      entry.sendError = task.error || '下载器报告下载失败';
+    } else if (task.phase === 'paused') {
+      entry.sendState = 'error';
+      entry.speed = 0;
+      entry.sendError = task.error || '任务已暂停';
+    } else if (task.phase === 'active') {
+      entry.sendState = 'downloading';
+      entry.percent = task.percent;
+      entry.speed = task.speed;
+    } else if (task.phase === 'waiting') {
+      entry.sendState = 'waiting';
+      entry.percent = task.percent;
+      entry.speed = 0;
+    } else if (task.phase === 'unknown') {
+      if (entry.sentAt && now - entry.sentAt < POLL_GRACE_MS) continue;
+      entry.sendState = 'error';
+      entry.speed = 0;
+      entry.sendError = task.error || '下载器里找不到该任务（可能被移除）';
+    }
+  }
+}
+
+function trackedGids(): string[] {
+  // 只追踪还没结束的 gid：已经 done/error 的不要再每轮 tellStatus，否则 600 个文件会滚雪球。
+  const gids: string[] = [];
+  for (const entry of entries.value) {
+    if (entry.gid && (entry.sendState === 'downloading' || entry.sendState === 'waiting')) gids.push(entry.gid);
+  }
+  return gids;
+}
+
+/**
+ * 队列式发送：按下载器当前并发上限与活跃/等待任务数只填满空闲槽位。
+ * 每个文件轮到自己时才 file.detail 取最新直链并推送；有任务结束才补下一个，避免批量取链后过期。
+ */
 async function sendTo(key: DownloaderKey) {
-  if (sending.value) return;
+  if (sending.value || busy.value) return;
+  const seq = runSeq;
   const ready = readyEntries.value.slice();
   if (!ready.length) {
-    message.warning('没有可发送的链接');
+    message.warning('没有可发送的文件');
+    return;
+  }
+  if (ready.every((entry) => entry.sendState === 'done')) {
+    message.info('本轮队列已全部完成；如需重新下载，请点「重新筛选」后再进入列表');
     return;
   }
 
+  // 同一目标再次点击（例如停止后继续、或重试失败 / 未发送项）：保留已完成和仍在下载器里的任务，不重复推送。
+  // 切换下载器或重新筛选后则整批重来。
+  const resumeSameTarget = activeTarget.value === key && ready.some((entry) => entry.sendState !== undefined);
+
   activeTarget.value = key;
   sending.value = true;
+  queueStop = false;
+  queueEndedByStop.value = false;
+  queueNotice.value = '';
   sendSummary.value = '';
-  for (const entry of entries.value) {
-    entry.sendState = undefined;
-    entry.sendError = undefined;
-  }
-  for (const entry of ready) entry.sendState = 'pending';
+  queueMax.value = 0;
+  dlActiveCount.value = 0;
+  dlWaitingCount.value = 0;
 
+  const label = DOWNLOADER_LABELS[key];
   let config = configFor(key);
 
   // 请求 PikPak 直链时带上网站请求 PikPak API 的 UA（留空则自动读取 /api/health 的 user_agent）。
@@ -551,8 +745,9 @@ async function sendTo(key: DownloaderKey) {
     if (autoUa) config = { ...config, userAgent: autoUa };
   }
 
-  // 发送前先探测下载器当前支持的参数，只发送它支持的选项：
-  // aria2/Motrix → aria2.getGlobalOption 的键名 + 默认 dir；Gopeed → /api/v1/config 的 protocolConfig.http 字段名。
+  // 发送前先探测下载器当前支持的参数 + 并发上限：
+  // aria2/Motrix → max-concurrent-downloads + 默认 dir；Gopeed → maxRunning + protocolConfig.http 字段名。
+  let maxConcurrent = 0;
   try {
     const probe = await probeDownloader(key, config);
     if (probe.optionNames) config = { ...config, supportedOptions: probe.optionNames };
@@ -560,58 +755,161 @@ async function sendTo(key: DownloaderKey) {
     // 没填保存根目录就用探测到的默认下载目录。
     if (preservePath.value && !config.dir && ready.some((entry) => entry.path.includes('/'))) {
       if (!probe.defaultDir) {
-        throw new Error(DOWNLOADER_LABELS[key] + ' 未返回默认下载目录，请在下载器配置里填写「保存根目录」');
+        throw new Error(label + ' 未返回默认下载目录，请在下载器配置里填写「保存根目录」');
       }
       config = { ...config, dir: probe.defaultDir };
     }
+    maxConcurrent = probe.maxConcurrent;
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
+    const msg = errorMessageOf(err);
     sending.value = false;
     showConfig.value = true;
-    for (const entry of ready) entry.sendState = undefined;
-    sendSummary.value = '读取 ' + DOWNLOADER_LABELS[key] + ' 配置失败：' + msg;
-    message.error('读取 ' + DOWNLOADER_LABELS[key] + ' 配置失败：' + msg);
+    sendSummary.value = '读取 ' + label + ' 配置失败：' + msg;
+    message.error('读取 ' + label + ' 配置失败：' + msg);
     return;
   }
-
-  let success = 0;
-  let failed = 0;
-  let cursor = 0;
-  const worker = async () => {
-    while (cursor < ready.length) {
-      const entry = ready[cursor++];
-      try {
-        await sendTaskToDownloader(key, config, {
-          url: urlFor(entry),
-          name: entry.name,
-          path: preservePath.value ? entry.path : entry.name,
-        });
-        entry.sendState = 'ok';
-        success++;
-      } catch (err) {
-        entry.sendState = 'error';
-        entry.sendError = err instanceof Error ? err.message : String(err);
-        failed++;
-      }
-    }
-  };
-
-  try {
-    const workers = Array.from({ length: Math.min(SEND_CONCURRENCY, ready.length) }, () => worker());
-    await Promise.all(workers);
-  } finally {
+  if (runSeq !== seq) {
     sending.value = false;
+    return;
+  }
+  queueMax.value = maxConcurrent;
+
+  // 探测成功后才改动队列状态：探测失败时保留上一轮状态，方便直接重试。
+  for (const entry of ready) {
+    if (resumeSameTarget) {
+      const inFlight = Boolean(entry.gid) && (entry.sendState === 'downloading' || entry.sendState === 'waiting');
+      if (entry.sendState === 'done' || inFlight) continue;
+    }
+    entry.sendState = 'queued';
+    entry.sendError = undefined;
+    entry.gid = undefined;
+    entry.percent = 0;
+    entry.speed = 0;
+    entry.sentAt = undefined;
+    entry.link = '';
+    entry.mediaLabel = '';
+    entry.state = 'ok';
+    entry.error = '';
   }
 
-  const label = DOWNLOADER_LABELS[key];
-  sendSummary.value = label + '：成功 ' + success + ' 个' + (failed ? '，失败 ' + failed + ' 个' : '');
-  if (failed === 0) {
-    message.success('已发送 ' + success + ' 个链接到 ' + label);
-  } else if (success === 0) {
-    showConfig.value = true;
-    message.error('发送到 ' + label + ' 失败：' + (ready[0].sendError || '未知错误'));
+  let pollFailures = 0;
+  let fatal = '';
+  try {
+    while (!queueStop && runSeq === seq) {
+      let snapshot: DownloaderPoll;
+      try {
+        snapshot = await pollDownloader(key, config, trackedGids(), maxConcurrent);
+        pollFailures = 0;
+        queueNotice.value = '';
+      } catch (err) {
+        pollFailures++;
+        const reason = errorMessageOf(err);
+        if (pollFailures >= POLL_RETRY_LIMIT) {
+          fatal = reason;
+          break;
+        }
+        queueNotice.value = '读取 ' + label + ' 状态失败，正在重试（' + pollFailures + '/' + POLL_RETRY_LIMIT + '）：' + reason;
+        await sleep(POLL_INTERVAL);
+        continue;
+      }
+
+      dlActiveCount.value = snapshot.activeCount;
+      dlWaitingCount.value = snapshot.waitingCount;
+      queueMax.value = snapshot.maxConcurrent;
+      applyDownloaderPoll(snapshot);
+      if (queueStop || runSeq !== seq) break;
+
+      // 只占用真实空闲槽位：已在运行或排队的任务（包括其他来源的）都不算空闲。
+      const free = snapshot.freeSlots;
+      if (free > 0) {
+        const startable = entries.value
+          .filter((entry) => entry.sendState === 'queued' && !entry.gid)
+          .slice(0, free);
+        for (const entry of startable) {
+          if (queueStop || runSeq !== seq) break;
+          entry.sendState = 'resolving';
+          try {
+            await resolveEntryLink(entry);
+          } catch (err) {
+            entry.sendState = 'error';
+            entry.sendError = errorMessageOf(err);
+            continue;
+          }
+          if (queueStop || runSeq !== seq) break;
+          try {
+            entry.sendState = 'downloading';
+            entry.percent = 0;
+            entry.speed = 0;
+            entry.sentAt = Date.now();
+            const gid = await sendTaskToDownloader(key, config, {
+              url: urlFor(entry),
+              name: entry.name,
+              path: preservePath.value ? entry.path : entry.name,
+            });
+            if (!gid) {
+              entry.sendState = 'error';
+              entry.sendError = label + ' 未返回任务 ID，无法跟踪下载进度';
+            } else {
+              entry.gid = gid;
+              dlActiveCount.value = Math.min(queueMax.value || maxConcurrent, dlActiveCount.value + 1);
+            }
+          } catch (err) {
+            entry.sendState = 'error';
+            entry.sendError = errorMessageOf(err);
+          }
+        }
+      }
+
+      const stillWorking = entries.value.some(
+        (entry) =>
+          entry.sendState === 'queued' ||
+          entry.sendState === 'resolving' ||
+          entry.sendState === 'waiting' ||
+          entry.sendState === 'downloading',
+      );
+      if (!stillWorking) break;
+      await sleep(POLL_INTERVAL);
+    }
+  } finally {
+    sending.value = false;
+    queueNotice.value = '';
+  }
+
+  if (runSeq !== seq) return;
+
+  // 队列中止 / 用户停止：未开始的还原为「待发送」；已交给下载器的任务继续在下载器里下载。
+  if (queueStop || fatal) {
+    for (const entry of entries.value) {
+      if (entry.sendState === 'queued' || entry.sendState === 'resolving') {
+        entry.sendState = undefined;
+        entry.sendError = undefined;
+      }
+    }
+  }
+
+  const stats = queueStats.value;
+  const unstarted = entries.value.filter((entry) => !entry.sendState).length;
+  const continuing = stats.waiting + stats.downloading;
+  if (fatal) {
+    sendSummary.value =
+      label + ' 队列已暂停：' + fatal + '（已完成 ' + stats.done + '，失败 ' + stats.failed +
+      '，未开始 ' + unstarted + (continuing ? '，仍在下载 ' + continuing : '') + '；已发送任务仍在下载器中继续）';
+    message.error(label + ' 队列已暂停：' + fatal);
+    if (/连不上|HTTP|密钥|接口|地址/.test(fatal)) showConfig.value = true;
+  } else if (queueStop) {
+    sendSummary.value =
+      label + ' 队列已停止：已完成 ' + stats.done + (stats.failed ? '，失败 ' + stats.failed : '') +
+      (continuing ? '，停止时仍有 ' + continuing + ' 个在下载器里继续' : '') + '，未开始 ' + unstarted;
+    message.warning('已停止 ' + label + ' 队列');
+  } else if (stats.failed === 0) {
+    sendSummary.value = label + ' 队列完成：成功 ' + stats.done + ' 个';
+    message.success('已全部发送并下载完成：' + stats.done + ' 个');
+  } else if (stats.done === 0) {
+    sendSummary.value = label + ' 队列结束：成功 0 个，失败 ' + stats.failed + ' 个';
+    message.error(label + ' 队列失败：' + (entries.value.find((entry) => entry.sendState === 'error')?.sendError || '未知错误'));
   } else {
-    message.warning(label + '：成功 ' + success + ' 个，失败 ' + failed + ' 个');
+    sendSummary.value = label + ' 队列结束：成功 ' + stats.done + ' 个，失败 ' + stats.failed + ' 个';
+    message.warning(label + '：成功 ' + stats.done + ' 个，失败 ' + stats.failed + ' 个');
   }
 }
 
@@ -742,7 +1040,7 @@ function goSettings() {
       <template v-if="stage === 'filter'">
         <div class="bt-filter">
           <div class="bt-filter-title">
-            共找到 <b>{{ allEntries.length }}</b> 个文件{{ truncated ? '（超过上限，仅取前 ' + MAX_FILES + ' 个）' : '' }}。勾选要获取下载链接的文件类型：
+            共找到 <b>{{ allEntries.length }}</b> 个文件{{ truncated ? '（超过上限，仅取前 ' + MAX_FILES + ' 个）' : '' }}。勾选要处理的文件类型：
           </div>
           <div class="bt-exts">
             <n-checkbox
@@ -758,23 +1056,23 @@ function goSettings() {
             <n-button size="tiny" quaternary type="primary" @click="selectAllExts">全选</n-button>
             <n-button size="tiny" quaternary @click="clearExts">清空</n-button>
             <span class="grow" />
-            <span class="bt-filter-count">将获取 <b>{{ filteredCount }}</b> 个文件的链接</span>
-            <n-button size="small" type="primary" :disabled="!filteredCount" @click="startResolve">获取链接</n-button>
+            <span class="bt-filter-count">将处理 <b>{{ filteredCount }}</b> 个文件</span>
+            <n-button size="small" type="primary" :disabled="!filteredCount" @click="goReady">下一步：进入列表</n-button>
           </div>
-          <p class="bt-filter-hint">只为勾选类型的文件请求下载链接；之后可随时点「重新筛选」修改。</p>
+          <p class="bt-filter-hint">进入列表时不会马上取全部直链：发送时由前端队列按下载器并发逐个获取最新链接；只有点「复制链接 / 导出 IDM 列表」时才批量解析。</p>
         </div>
       </template>
 
       <template v-if="stage === 'ready' && entries.length">
         <div class="bt-summary">
           <span>共 <b>{{ entries.length }}</b> 个文件</span>
-          <span class="bt-summary-ok">已获取 {{ okCount }}</span>
-          <span v-if="failedCount" class="bt-summary-bad">失败 {{ failedCount }}</span>
+          <span class="bt-summary-ok" v-if="linkOkCount">已解析 {{ linkOkCount }}</span>
+          <span v-if="linkFailCount" class="bt-summary-bad">解析失败 {{ linkFailCount }}</span>
           <span v-if="allEntries.length !== entries.length" class="bt-summary-filter">已筛选（共 {{ allEntries.length }} 个）</span>
           <span class="grow" />
           <n-button size="tiny" quaternary type="primary" :disabled="sending" @click="backToFilter">重新筛选</n-button>
           <span class="bt-source-label">链接形式</span>
-          <n-radio-group v-model:value="sourceMode" size="small">
+          <n-radio-group v-model:value="sourceMode" size="small" :disabled="sending">
             <n-radio-button value="direct">域名直链</n-radio-button>
             <n-radio-button value="proxy" :disabled="!ui.proxyDownload">本站代理</n-radio-button>
           </n-radio-group>
@@ -787,12 +1085,35 @@ function goSettings() {
           </span>
         </div>
 
+        <div v-if="sending || hasQueueState" class="bt-queue">
+          <div class="bt-queue-main">
+            <div class="bt-queue-head">
+              <span class="bt-queue-title">{{ targetLabel ? targetLabel + ' ' : '' }}{{ sending ? '队列运行中 · 请保持本页面打开' : queueEndedByStop ? '队列已停止 · 已发送任务继续在下载器下载' : '队列已结束' }}</span>
+              <span class="bt-queue-dl">下载器：运行 {{ dlActiveCount }} / 上限 {{ queueMax || '—' }}<template v-if="dlWaitingCount"> · 等待 {{ dlWaitingCount }}</template></span>
+            </div>
+            <div class="bt-queue-stats">
+              <span>已完成 <b>{{ queueStats.done }}</b></span>
+              <span>下载中 <b>{{ queueStats.downloading }}</b></span>
+              <span v-if="queueStats.waiting">等待槽位 <b>{{ queueStats.waiting }}</b></span>
+              <span>排队 <b>{{ queueStats.queued + queueStats.resolving }}</b></span>
+              <span v-if="queueStats.failed" class="bt-queue-failed">失败 <b>{{ queueStats.failed }}</b></span>
+              <span>总进度 <b>{{ queueProgress }}%</b></span>
+            </div>
+            <div class="bt-progress bt-queue-progress"><i :style="{ width: queueProgress + '%' }" /></div>
+            <div v-if="sending && dlWaitingCount" class="bt-queue-hint">
+              下载器里已有 {{ dlWaitingCount }} 个等待任务占用并发；老版本批量推送残留的排队任务会先占位，建议先在下载器里清理旧任务。
+            </div>
+          </div>
+          <n-button v-if="sending" size="tiny" secondary @click="stopQueue">停止队列</n-button>
+        </div>
+        <n-alert v-if="queueNotice" type="warning" :bordered="false">{{ queueNotice }}</n-alert>
+
         <div class="bt-list">
           <div
             v-for="entry in entries"
             :key="entry.id"
             class="bt-row"
-            :class="{ 'bt-row--bad': entry.state === 'error' }"
+            :class="{ 'bt-row--bad': entry.state === 'error' || entry.sendState === 'error' }"
           >
             <div class="bt-row-main">
               <div class="bt-row-name" :title="entry.path">{{ entry.path }}</div>
@@ -800,19 +1121,22 @@ function goSettings() {
                 <span class="mono">{{ formatBytes(entry.size) }}</span>
                 <span v-if="entry.mediaLabel" class="bt-media" :title="'已选媒体：' + entry.mediaLabel">{{ entry.mediaLabel }}</span>
                 <span v-if="entry.state === 'error'" class="bt-err" :title="entry.error">{{ entry.error }}</span>
+                <span v-else-if="entry.sendState === 'error'" class="bt-err" :title="entry.sendError || ''">
+                  {{ entry.sendError || '发送失败' }}
+                </span>
                 <span
                   v-else-if="entry.sendState"
                   class="bt-send"
                   :class="'bt-send--' + entry.sendState"
-                  :title="entry.sendError || ''"
                 >
                   {{ sendLine(entry) }}
                 </span>
               </div>
+              <div v-if="entry.sendState === 'downloading'" class="bt-row-progress">
+                <i :style="{ width: entry.percent + '%' }" />
+              </div>
             </div>
-            <span class="bt-badge" :class="entry.state === 'ok' ? 'bt-badge--ok' : 'bt-badge--bad'">
-              {{ entry.state === 'ok' ? '已获取' : '失败' }}
-            </span>
+            <span class="bt-badge" :class="'bt-badge--' + entryBadge(entry).cls">{{ entryBadge(entry).text }}</span>
           </div>
         </div>
 
@@ -821,15 +1145,18 @@ function goSettings() {
         <div class="bt-help">
           <p>
             <b>IDM：</b>点「导出 IDM 列表」得到 idm-links.txt 后，在 IDM 打开 任务 → 导入 → 从文本文件导入…，
-            选择该文件即可；也可以「复制链接」后用 任务 → 从剪贴板中添加批量下载。
+            选择该文件即可；也可以「复制链接」后用 任务 → 从剪贴板中添加批量下载。这两个按钮会先重新解析全部直链（列表上方有进度）再复制 / 导出。
           </p>
           <p>
-            <b>选链：</b>「获取链接」会逐个读取文件详情，优先使用 medias 里最优的媒体链接（原画优先，其次分辨率 / 码率，编码器偏好 H.264 → HEVC → AV1 → VP9）；没有 medias 时退回 links / web_content_link。
+            <b>队列：</b>发送时先读取下载器的并发上限（aria2/Motrix：max-concurrent-downloads；Gopeed：maxRunning）和当前运行 / 等待任务数，只填满空闲并发。每完成一个才会为下一个文件重新取最新直链并推送，不会提前把整批链接塞进下载器排队。并发上限由下载器自身设置决定；如果下载器里已有旧版残留的大量等待任务，它们仍会占住并发，请先在下载器里清理。请保持本页面打开（关闭 / 刷新会停止补位，已交给下载器的任务继续下载）。
+          </p>
+          <p>
+            <b>选链：</b>每次取链都会读取 file.detail，优先使用 medias 里最优的媒体链接（原画优先，其次分辨率 / 码率，编码器偏好 H.264 → HEVC → AV1 → VP9）；没有 medias 时退回 links / web_content_link。
           </p>
           <p>
             <b>Gopeed / aria2 / Motrix：</b>点上方「下载器配置」即可填接口地址 / Token / 保存根目录（也可去
             <a class="bt-link" @click="goSettings">设置 → 下载器</a>）；地址可以是本机、局域网或公网，改完可点「测试连接」。
-            Chrome 首次发送会询问「允许访问本地网络」，请点允许。PikPak 直链有时效，发送失败时可回本页重新获取。
+            Chrome 首次发送会询问「允许访问本地网络」，请点允许。
           </p>
         </div>
       </template>
@@ -839,8 +1166,8 @@ function goSettings() {
       <div class="bt-footer">
         <div class="bt-footer-group">
           <span class="bt-footer-label">IDM / 链接</span>
-          <n-button size="small" :disabled="!readyEntries.length || busy" @click="copyAll">复制链接</n-button>
-          <n-button size="small" :disabled="!readyEntries.length || busy" @click="exportIdm">导出 IDM 列表</n-button>
+          <n-button size="small" :disabled="!readyEntries.length || busy || sending" @click="copyAll">复制链接</n-button>
+          <n-button size="small" :disabled="!readyEntries.length || busy || sending" @click="exportIdm">导出 IDM 列表</n-button>
         </div>
         <div class="bt-footer-group">
           <span class="bt-footer-label">发送到</span>
@@ -1207,6 +1534,22 @@ function goSettings() {
   white-space: nowrap;
 }
 
+.bt-row-progress {
+  height: 3px;
+  margin-top: 5px;
+  border-radius: 999px;
+  background: var(--app-hover);
+  overflow: hidden;
+}
+
+.bt-row-progress i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--app-brand);
+  transition: width 0.25s ease;
+}
+
 .bt-err {
   color: var(--app-error, #d03050);
   overflow: hidden;
@@ -1220,11 +1563,17 @@ function goSettings() {
   white-space: nowrap;
 }
 
-.bt-send--pending {
+.bt-send--queued,
+.bt-send--resolving,
+.bt-send--waiting {
   color: var(--app-text-2);
 }
 
-.bt-send--ok {
+.bt-send--downloading {
+  color: var(--app-brand);
+}
+
+.bt-send--done {
   color: var(--app-success, #18a058);
 }
 
@@ -1248,6 +1597,79 @@ function goSettings() {
 .bt-badge--bad {
   color: var(--app-error, #d03050);
   background: color-mix(in srgb, var(--app-error, #d03050) 12%, transparent);
+}
+
+.bt-badge--wait {
+  color: var(--app-text-2);
+  background: var(--app-hover);
+}
+
+.bt-badge--run {
+  color: var(--app-brand);
+  background: color-mix(in srgb, var(--app-brand) 12%, transparent);
+}
+
+.bt-queue {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 11px;
+  border: 1px solid var(--app-border);
+  border-radius: 8px;
+  background: var(--app-surface-muted);
+}
+
+.bt-queue-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.bt-queue-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 3px 10px;
+  font-size: 12px;
+}
+
+.bt-queue-title {
+  font-weight: 600;
+  color: var(--app-text);
+}
+
+.bt-queue-dl {
+  font-size: 11.5px;
+  color: var(--app-text-2);
+}
+
+.bt-queue-hint {
+  margin-top: 5px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--app-warning, #d98a00);
+}
+
+.bt-queue-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--app-text-2);
+}
+
+.bt-queue-stats b {
+  font-weight: 600;
+  color: var(--app-text);
+}
+
+.bt-queue-failed,
+.bt-queue-failed b {
+  color: var(--app-error, #d03050);
+}
+
+.bt-queue-progress {
+  margin-top: 6px;
 }
 
 .bt-send-summary {
