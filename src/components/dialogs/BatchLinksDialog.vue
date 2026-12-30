@@ -78,6 +78,7 @@ interface BatchEntry {
 }
 
 const RESOLVE_CONCURRENCY = 4;
+const SCAN_CONCURRENCY = 3;
 const POLL_INTERVAL = 2000;
 const POLL_RETRY_LIMIT = 3;
 const POLL_GRACE_MS = 6000;
@@ -285,18 +286,14 @@ function makeEntry(file: PikPakFile, path: string): BatchEntry {
 
 async function scanSelection(seq: number): Promise<BatchEntry[]> {
   const files: BatchEntry[] = [];
-  const queue: Array<{ file: PikPakFile; path: string }> = props.files.map((file) => ({ file, path: file.name }));
+  const pending: Array<{ file: PikPakFile; path: string }> = [];
+  for (const file of props.files) {
+    if (isFolder(file)) pending.push({ file, path: file.name });
+    else files.push(makeEntry(file, file.name));
+  }
   let folderCount = 0;
-  let cursor = 0;
 
-  while (cursor < queue.length) {
-    if (seq !== runSeq) return files;
-    const current = queue[cursor++];
-    if (!isFolder(current.file)) {
-      files.push(makeEntry(current.file, current.path));
-      continue;
-    }
-
+  const scanFolder = async (current: { file: PikPakFile; path: string }): Promise<void> => {
     folderCount++;
     let pageToken = '';
     let pages = 0;
@@ -306,11 +303,11 @@ async function scanSelection(seq: number): Promise<BatchEntry[]> {
         page_size: 200,
         page_token: pageToken || undefined,
       });
-      if (seq !== runSeq) return files;
+      if (seq !== runSeq) return;
       for (const child of result.files) {
         const childPath = current.path + '/' + child.name;
         if (isFolder(child)) {
-          queue.push({ file: child, path: childPath });
+          pending.push({ file: child, path: childPath });
         } else {
           files.push(makeEntry(child, childPath));
         }
@@ -320,6 +317,16 @@ async function scanSelection(seq: number): Promise<BatchEntry[]> {
     } while (pageToken && pages < 30);
 
     scanText.value = '已展开 ' + folderCount + ' 个文件夹，找到 ' + files.length + ' 个文件…';
+  };
+
+  while (pending.length) {
+    if (seq !== runSeq) return files;
+    const batch = pending.splice(0, SCAN_CONCURRENCY);
+    const settled = await Promise.allSettled(batch.map((item) => scanFolder(item)));
+    if (seq !== runSeq) return files;
+    for (const item of settled) {
+      if (item.status === 'rejected') throw item.reason;
+    }
   }
   return files;
 }
