@@ -86,11 +86,15 @@ const POLL_GRACE_MS = 6000;
 
 const CFG_KEYS: DownloaderKey[] = ['gopeed', 'aria2', 'motrix'];
 const NAME_FILTER_KEY = 'pikpak-edge.name-filter.v1';
+/** v2：默认词新增「有趣的小视频」；旧版 localStorage 词表首次加载时自动补上 */
+const NAME_FILTER_VERSION = 2;
+const NAME_FILTER_NEW_TERM = '有趣的小视频';
 const SEND_QUEUE_KEY = 'pikpak-edge.send-queue.v1';
 
 interface NameFilterPrefs {
   enabled: boolean;
   text: string;
+  termsVersion?: number;
 }
 
 function loadNameFilterPrefs(): NameFilterPrefs {
@@ -99,9 +103,14 @@ function loadNameFilterPrefs(): NameFilterPrefs {
     const raw = localStorage.getItem(NAME_FILTER_KEY);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<NameFilterPrefs>;
+    let text = typeof parsed.text === 'string' ? parsed.text : fallback.text;
+    if ((parsed.termsVersion || 1) < NAME_FILTER_VERSION && !text.includes(NAME_FILTER_NEW_TERM)) {
+      const trimmed = text.replace(/\s+$/u, '');
+      text = trimmed ? trimmed + '\n' + NAME_FILTER_NEW_TERM : NAME_FILTER_NEW_TERM;
+    }
     return {
       enabled: parsed.enabled !== false,
-      text: typeof parsed.text === 'string' ? parsed.text : fallback.text,
+      text,
     };
   } catch {
     return fallback;
@@ -218,12 +227,12 @@ const extOptions = computed<ExtOption[]>(() => {
     .map(([ext, count]) => ({ ext, label: ext ? '.' + ext : '无后缀', count }));
 });
 
-const activeBlockTerms = computed(() => (nameFilterEnabled.value ? parseBlockTerms(nameFilterText.value) : []));
+const activeBlockTerms = computed(() => parseBlockTerms(nameFilterText.value));
 
 const blockedNameMatches = computed<{ entry: BatchEntry; term: string }[]>(() => {
   const terms = activeBlockTerms.value;
   const matched: { entry: BatchEntry; term: string }[] = [];
-  if (!terms.length) return matched;
+  if (!nameFilterEnabled.value) return matched;
   for (const entry of allEntries.value) {
     const term = matchBlockedName(entry.name, terms);
     if (term) matched.push({ entry, term });
@@ -540,7 +549,11 @@ watch([nameFilterEnabled, nameFilterText], () => {
   try {
     localStorage.setItem(
       NAME_FILTER_KEY,
-      JSON.stringify({ enabled: nameFilterEnabled.value, text: nameFilterText.value }),
+      JSON.stringify({
+        enabled: nameFilterEnabled.value,
+        text: nameFilterText.value,
+        termsVersion: NAME_FILTER_VERSION,
+      }),
     );
   } catch {
     // localStorage 不可用时只对当前页面生效
@@ -1204,7 +1217,7 @@ function goSettings() {
               placeholder="每行一个屏蔽词，例如：社区最新情报"
             />
             <p class="bt-filter-hint">
-              匹配忽略空格、标点、数字和夹在中文里的字母，并把常见繁体折算为简体：所以「社 區 最 新 情 報」也能命中「社区最新情报」。仅从本次发送 / 复制 / 导出列表中剔除，不会删除 PikPak 网盘文件。
+              匹配忽略空格、标点、数字和夹在中文里的字母，并把常见繁体折算为简体：所以「社 區 最 新 情 報」也能命中「社区最新情报」。文件名里夹带的域名也会自动识别并剔除（如「x u u 6 2 . c o m.mp4」「…uuc82.com_2.mp4」）。仅从本次发送 / 复制 / 导出列表中剔除，不会删除 PikPak 网盘文件。
             </p>
             <details v-if="nameFilterEnabled && blockedNameMatches.length" class="bt-blocked">
               <summary>已按文件名剔除 {{ blockedNameMatches.length }} 个（点开查看）</summary>

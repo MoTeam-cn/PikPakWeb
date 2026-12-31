@@ -5,6 +5,7 @@ import {
   FILENAME_BLOCK_EXAMPLES,
   isBlockedName,
   matchBlockedName,
+  matchDomainInFilename,
   normalizeFilenameForFilter,
   parseBlockTerms,
 } from '../src/utils/filename-filter.ts';
@@ -50,6 +51,26 @@ const custom = parseBlockTerms('新片首发\n美少女直播');
 check('自定义词命中', matchBlockedName('【新片首发】合集.mp4', custom) === '新片首发');
 check('未命中返回空串', matchBlockedName('根目录说明.pdf', custom) === '');
 check('空词表不命中', !isBlockedName(FILENAME_BLOCK_EXAMPLES[0], []));
+
+// 域名自动识别：字母间插空格、下划线夹带、大小写等
+check('域名：x u u 6 2 . c o m.mp4', matchDomainInFilename('x u u 6 2 . c o m.mp4') === 'xuu62.com', matchDomainInFilename('x u u 6 2 . c o m.mp4'));
+check('域名：大小写和全角', matchDomainInFilename('Ｘ Ｕ Ｕ ６ ２ ． Ｃ Ｏ Ｍ.mp4') === 'xuu62.com', matchDomainInFilename('Ｘ Ｕ Ｕ ６ ２ ． Ｃ Ｏ Ｍ.mp4'));
+check('域名：下划线分隔', matchDomainInFilename('x_u_u_6_2_._c_o_m.mp4') === 'xuu62.com', matchDomainInFilename('x_u_u_6_2_._c_o_m.mp4'));
+check('域名：标题中夹带 uuc82.com_2', matchDomainInFilename('妹妹在精彩表演 哥哥快来大饱眼福uuc82.com_2.mp4') === 'uuc82.com', matchDomainInFilename('妹妹在精彩表演 哥哥快来大饱眼福uuc82.com_2.mp4'));
+check('域名：www.example.com', matchDomainInFilename('www.example.com.mp4') === 'www.example.com');
+check('域名：.com.cn', matchDomainInFilename('foo.com.cn 预告.mp4') === 'foo.com.cn', matchDomainInFilename('foo.com.cn 预告.mp4'));
+check('域名：普通文件不误伤', matchDomainInFilename('有趣的小视频.mp4') === '');
+check('域名：年份/画质参数不误伤', matchDomainInFilename('Movie.2024.1080p.x264.mp4') === '');
+check('域名：句点英文标题不误伤', matchDomainInFilename('The.Office.S01E01.mp4') === '');
+check('域名：普通扩展名不当域名', matchDomainInFilename('hello world.epub') === '');
+check('域名：数字小数不当域名', matchDomainInFilename('3.14.159') === '');
+check('域名：.com 后紧跟数字不误判（已去分隔符的可识别）', matchDomainInFilename('uuc82.com_2.mp4') === 'uuc82.com');
+check('域名：未分隔的 com2 不误判', matchDomainInFilename('uuc82.com2.mp4') === '');
+check('域名：默认词表命中 x u u 示例', matchBlockedName('x u u 6 2 . c o m.mp4', DEFAULT_FILENAME_BLOCK_TERMS) === 'xuu62.com', matchBlockedName('x u u 6 2 . c o m.mp4', DEFAULT_FILENAME_BLOCK_TERMS));
+check('域名：默认词表命中 uuc82 示例', matchBlockedName('妹妹在精彩表演 哥哥快来大饱眼福uuc82.com_2.mp4', DEFAULT_FILENAME_BLOCK_TERMS) === 'uuc82.com', matchBlockedName('妹妹在精彩表演 哥哥快来大饱眼福uuc82.com_2.mp4', DEFAULT_FILENAME_BLOCK_TERMS));
+check('域名：清空屏蔽词后仍识别域名', isBlockedName('x u u 6 2 . c o m.mp4', []));
+check('默认词：命中 有趣的小视频', matchBlockedName('有趣的小视频.mp4', DEFAULT_FILENAME_BLOCK_TERMS) === '有趣的小视频', matchBlockedName('有趣的小视频.mp4', DEFAULT_FILENAME_BLOCK_TERMS));
+check('域名：不含域名且无匹配词则保留', !isBlockedName('周末家庭聚会.mp4', DEFAULT_FILENAME_BLOCK_TERMS));
 
 console.log('\n' + pass + ' passed, ' + fails.length + ' failed');
 if (fails.length) { console.error(fails.join('\n')); process.exit(1); }
