@@ -22,7 +22,7 @@ import { isFolder } from '@/utils/format';
 const props = defineProps<{ show: boolean; title?: string; loading?: boolean }>();
 const emit = defineEmits<{
   (event: 'update:show', value: boolean): void;
-  (event: 'pick', targetId: string, targetName: string): void;
+  (event: 'pick', targetId: string, targetName: string, targetPath: string): void;
 }>();
 
 const stack = ref<Array<{ id: string; name: string }>>([{ id: '', name: '我的文件' }]);
@@ -105,7 +105,11 @@ async function goto(index: number) {
     <template #footer>
       <n-flex justify="end" :size="8">
         <n-button @click="emit('update:show', false)">取消</n-button>
-        <n-button type="primary" :loading="props.loading" @click="emit('pick', current.id, current.name)">
+        <n-button
+          type="primary"
+          :loading="props.loading"
+          @click="emit('pick', current.id, current.name, stack.slice(1).map((crumb) => crumb.name).join('/'))"
+        >
           选中「{{ current.name }}」
         </n-button>
       </n-flex>

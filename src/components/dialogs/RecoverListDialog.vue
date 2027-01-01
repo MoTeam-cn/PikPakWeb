@@ -8,6 +8,7 @@
 import { computed, ref, watch } from 'vue';
 import { NAlert, NButton, NCheckbox, NInput, NModal, NRadioButton, NRadioGroup, NSpin } from 'naive-ui';
 import { api } from '@/api/client';
+import FolderPickerDialog from '@/components/dialogs/FolderPickerDialog.vue';
 import { formatBytes } from '@/utils/format';
 import {
   parseRecoverList,
@@ -30,10 +31,13 @@ const emit = defineEmits<{
 }>();
 
 type Phase = 'input' | 'scanning' | 'result' | 'confirm';
-type Scope = 'all' | 'current';
+/** all=整个网盘；current=打开弹窗时所在文件夹；custom=用户在文件夹选择器里指定的文件夹 */
+type Scope = 'all' | 'current' | 'custom';
 
 const text = ref('');
 const scope = ref<Scope>('all');
+const pickedFolder = ref<{ id: string; name: string; path: string } | null>(null);
+const showFolderPicker = ref(false);
 const phase = ref<Phase>('input');
 const error = ref('');
 const progress = ref<RecoverScanProgress>({ foldersScanned: 0, filesScanned: 0, matchedEntries: 0 });
@@ -135,10 +139,14 @@ async function startScan(): Promise<void> {
   selectedIds.value = [];
   phase.value = 'scanning';
   progress.value = { foldersScanned: 0, filesScanned: 0, matchedEntries: 0 };
-  const useCurrent = scope.value === 'current' && !atRoot.value;
-  const roots = useCurrent
-    ? [{ id: props.currentFolderId, path: props.currentFolderPath }]
-    : [{ id: '', path: '' }];
+  let roots: Array<{ id: string; path: string }>;
+  if (scope.value === 'custom' && pickedFolder.value) {
+    roots = [{ id: pickedFolder.value.id, path: pickedFolder.value.path }];
+  } else if (scope.value === 'current' && !atRoot.value) {
+    roots = [{ id: props.currentFolderId, path: props.currentFolderPath }];
+  } else {
+    roots = [{ id: '', path: '' }];
+  }
   try {
     const res = await scanRecoverMatches({
       roots,
@@ -189,6 +197,19 @@ async function pasteFromClipboard(): Promise<void> {
   }
 }
 
+/** 文件夹选择器返回：把选中的文件夹设为本次扫描的起点。 */
+function onPickFolder(id: string, name: string, path: string): void {
+  pickedFolder.value = { id, name, path };
+  scope.value = 'custom';
+  showFolderPicker.value = false;
+}
+
+function onModalShow(value: boolean): void {
+  // 文件夹选择器打开时由它自己处理关闭，避免 Esc 连找回弹窗一起关掉。
+  if (!value && showFolderPicker.value) return;
+  emit('update:show', value);
+}
+
 function confirmSend(): void {
   const picks = selectedCandidates.value;
   if (!picks.length) return;
@@ -202,10 +223,15 @@ watch(
     if (open) {
       runSeq++;
       cancelled = false;
+      // 默认跟随当前目录：在子文件夹里只扫该文件夹，在网盘根目录则扫全盘。
+      scope.value = atRoot.value ? 'all' : 'current';
+      pickedFolder.value = null;
+      showFolderPicker.value = false;
       resetState();
     } else {
       runSeq++;
       cancelled = true;
+      showFolderPicker.value = false;
     }
   },
 );
@@ -219,9 +245,9 @@ watch(
     :bordered="false"
     class="rc-modal"
     :style="{ width: 'min(820px, 96vw)' }"
-    :mask-closable="phase !== 'scanning'"
-    :close-on-esc="phase !== 'scanning'"
-    @update:show="(value: boolean) => emit('update:show', value)"
+    :mask-closable="phase !== 'scanning' && !showFolderPicker"
+    :close-on-esc="phase !== 'scanning' && !showFolderPicker"
+    @update:show="onModalShow"
   >
     <template #header>
       <div class="rc-head">
@@ -242,7 +268,7 @@ watch(
           type="textarea"
           :rows="8"
           class="rc-textarea"
-          placeholder="粘贴 MoDL 导出的未完成文件清单…"
+          placeholder="粘贴 MoDL 导出的失败文件清单…（或点下方「从剪贴板粘贴并查找」）"
         />
         <div class="rc-input-meta">
           已识别 <b>{{ parsed.entries.length }}</b> 个文件名
@@ -253,12 +279,23 @@ watch(
         </n-alert>
         <div class="rc-scope">
           <span class="rc-scope-label">扫描范围</span>
-          <n-radio-group v-if="!atRoot" v-model:value="scope" size="small">
+          <n-radio-group v-model:value="scope" size="small">
             <n-radio-button value="all">整个网盘</n-radio-button>
-            <n-radio-button value="current">当前文件夹</n-radio-button>
+            <n-radio-button v-if="!atRoot" value="current">当前文件夹</n-radio-button>
+            <n-radio-button v-if="pickedFolder" value="custom">指定文件夹</n-radio-button>
           </n-radio-group>
-          <span v-else class="rc-scope-root">我的文件（整个网盘）</span>
-          <span class="rc-scope-hint">遍历文件夹会调用 PikPak 列表接口，大网盘需要一点时间</span>
+          <n-button size="tiny" secondary @click="showFolderPicker = true">
+            {{ pickedFolder ? '更改文件夹…' : '选择文件夹…' }}
+          </n-button>
+          <span v-if="scope === 'custom' && pickedFolder" class="rc-scope-picked">
+            已选：{{ pickedFolder.path || '我的文件' }}
+          </span>
+          <span v-else-if="scope === 'current' && !atRoot" class="rc-scope-picked">
+            已选：{{ props.currentFolderPath || '我的文件' }}
+          </span>
+          <span v-else-if="atRoot" class="rc-scope-hint">根目录默认扫描整个网盘；也可点「选择文件夹…」只扫指定文件夹</span>
+          <span v-else class="rc-scope-hint">进入子文件夹默认只扫当前文件夹；可切换整个网盘或另选文件夹</span>
+          <span class="rc-scope-hint rc-scope-tip">遍历文件夹会调用 PikPak 列表接口，大网盘需要一点时间</span>
         </div>
         <n-alert v-if="error" type="error" :bordered="false" class="rc-alert">{{ error }}</n-alert>
       </template>
@@ -377,6 +414,12 @@ watch(
       </div>
     </template>
   </n-modal>
+  <folder-picker-dialog
+    :show="showFolderPicker"
+    title="选择扫描文件夹"
+    @update:show="showFolderPicker = $event"
+    @pick="onPickFolder"
+  />
 </template>
 
 <style scoped lang="scss">
@@ -394,7 +437,9 @@ watch(
 .rc-scope { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--app-text-2); }
 .rc-scope-label { font-weight: 500; }
 .rc-scope-root { color: var(--app-text); }
+.rc-scope-picked { font-size: 11.5px; color: var(--app-text); overflow-wrap: anywhere; }
 .rc-scope-hint { font-size: 11px; color: var(--app-text-3); }
+.rc-scope-tip { flex: 1 1 100%; }
 .rc-scanning { display: flex; align-items: flex-start; gap: 12px; padding: 14px 0 4px; }
 .rc-scan-main { flex: 1; min-width: 0; }
 .rc-scan-title { font-size: 13px; font-weight: 600; color: var(--app-text); }
