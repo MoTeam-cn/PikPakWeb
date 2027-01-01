@@ -40,6 +40,23 @@ export interface RecoverScanResult {
   filesScanned: number;
 }
 
+export type RecoverScope = 'all' | 'current' | 'custom';
+
+/**
+ * 按扫描范围生成起点。打开子文件夹或选择文件夹扫描时，起点路径传空串，让匹配结果的
+ * candidate.path 相对该起点本身，避免把当前/所选文件夹名再当作一层目录写进下载路径
+ * （例如在 /xm 里扫描，保存到下载器根目录时不应再多出 xm/ 前缀）。
+ */
+export function recoverScanRoots(input: {
+  scope: RecoverScope;
+  currentFolderId: string;
+  pickedFolderId?: string;
+}): Array<{ id: string; path: string }> {
+  if (input.scope === 'custom' && input.pickedFolderId) return [{ id: input.pickedFolderId, path: '' }];
+  if (input.scope === 'current' && input.currentFolderId) return [{ id: input.currentFolderId, path: '' }];
+  return [{ id: '', path: '' }];
+}
+
 export interface RecoverScanOptions {
   /** 扫描起点；path 为相对「我的文件」的文件夹路径前缀（整个网盘根传 ""） */
   roots: Array<{ id: string; path: string }>;
@@ -186,7 +203,7 @@ export function parseRecoverList(text: string): RecoverParseResult {
 }
 
 /** 文件名归一化键：去掉 LTX 后缀、去空白、忽略大小写。 */
-function normalizeNameKey(name: string): string {
+export function normalizeNameKey(name: string): string {
   return stripLtxSuffix((name || "").trim()).toLowerCase();
 }
 
@@ -201,7 +218,7 @@ function splitPathSegments(path: string): string[] {
  * 清单路径与候选路径从末尾起连续相等的段数。
  * 两边最后一段都先剥掉 LTX 附注再比较；其余段只 trim + 小写。
  */
-function trailingSegmentCount(entryPathHint: string, candidatePath: string): number {
+export function trailingSegmentCount(entryPathHint: string, candidatePath: string): number {
   const left = splitPathSegments(entryPathHint);
   const right = splitPathSegments(candidatePath);
   let matched = 0;

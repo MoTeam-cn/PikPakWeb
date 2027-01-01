@@ -12,6 +12,7 @@ import FolderPickerDialog from '@/components/dialogs/FolderPickerDialog.vue';
 import { formatBytes } from '@/utils/format';
 import {
   parseRecoverList,
+  recoverScanRoots,
   scanRecoverMatches,
   type RecoverCandidate,
   type RecoverGroup,
@@ -139,14 +140,12 @@ async function startScan(): Promise<void> {
   selectedIds.value = [];
   phase.value = 'scanning';
   progress.value = { foldersScanned: 0, filesScanned: 0, matchedEntries: 0 };
-  let roots: Array<{ id: string; path: string }>;
-  if (scope.value === 'custom' && pickedFolder.value) {
-    roots = [{ id: pickedFolder.value.id, path: pickedFolder.value.path }];
-  } else if (scope.value === 'current' && !atRoot.value) {
-    roots = [{ id: props.currentFolderId, path: props.currentFolderPath }];
-  } else {
-    roots = [{ id: '', path: '' }];
-  }
+  // 起点文件夹自身不算进 candidate.path，发送时不会有当前/所选文件夹的前缀。
+  const roots = recoverScanRoots({
+    scope: scope.value,
+    currentFolderId: props.currentFolderId,
+    pickedFolderId: pickedFolder.value?.id,
+  });
   try {
     const res = await scanRecoverMatches({
       roots,
@@ -262,6 +261,7 @@ watch(
         <p class="rc-hint">
           在 MoDL 失败页点「导出失败文件」后，直接点下方「从剪贴板粘贴并查找」即可（也可点输入框按 Ctrl+V 手动粘贴）。
           支持 MoDL 导出的 JSON 行、每行一个文件路径或文件名；会按文件名匹配网盘中的文件，清单里的路径和大小用于同名多份时选出最可能的那一个。
+          文件名尾部带 LTX 时会自动映射（例如网盘 a.mp4 LTX 与本机 a.mp4 视为同一个文件），重发时也会去掉尾部 LTX。
         </p>
         <n-input
           v-model:value="text"

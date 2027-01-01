@@ -1,5 +1,5 @@
 // 离线测试：「按清单找回」的清单解析、候选匹配/排序与文件夹扫描（内存假文件树，不访问网络）
-import { parseRecoverList, scanRecoverMatches } from '../src/utils/recover.ts';
+import { parseRecoverList, recoverScanRoots, scanRecoverMatches } from '../src/utils/recover.ts';
 import { stripLtxSuffix } from '../src/utils/filename-clean.ts';
 
 let pass = 0;
@@ -773,6 +773,19 @@ const mainText = [
   });
   eq('empty: 无 roots 返回空结果与对齐的空 groups', [result.cancelled, result.foldersScanned, result.filesScanned, result.groups.length, result.groups[0].candidates.length], [false, 0, 0, 1, 0]);
   eq('empty: 最终进度仍回调', progressLog, [{ foldersScanned: 0, filesScanned: 0, matchedEntries: 0 }]);
+}
+
+{
+  // 子文件夹/指定文件夹扫描：起点文件夹自身不进入 candidate.path（防止发送时多出 /xm 前缀）
+  eq('roots: current 只保留 id 且 path 为空', recoverScanRoots({ scope: 'current', currentFolderId: 'xm-id', pickedFolderId: 'ignored' }), [{ id: 'xm-id', path: '' }]);
+  eq('roots: custom 使用所选文件夹 id 且 path 为空', recoverScanRoots({ scope: 'custom', currentFolderId: 'c', pickedFolderId: 'p' }), [{ id: 'p', path: '' }]);
+  eq('roots: all 使用网盘根', recoverScanRoots({ scope: 'all', currentFolderId: 'xm', pickedFolderId: 'p' }), [{ id: '', path: '' }]);
+  const relResult = await scanRecoverMatches({
+    roots: recoverScanRoots({ scope: 'current', currentFolderId: 'xm' }),
+    entries: [{ name: 'a.mp4', pathHint: '/vol/美味/xm/合集/a.mp4', size: 0 }],
+    listFiles: async (parentId) => (parentId === 'xm' ? { files: [folder('sub', '合集')] } : { files: [file('a', 'a.mp4', 5)] }),
+  });
+  eq('roots: 在 /xm 内扫描时保存路径相对 /xm，不含 xm/ 前缀', relResult.groups[0].candidates.map((c) => c.path), ['合集/a.mp4']);
 }
 
 console.log('\n' + pass + ' passed, ' + fails.length + ' failed');

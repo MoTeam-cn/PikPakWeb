@@ -32,6 +32,7 @@ import PreviewDialog from '@/components/preview/PreviewDialog.vue';
 import DownloadDialog from '@/components/dialogs/DownloadDialog.vue';
 import BatchLinksDialog from '@/components/dialogs/BatchLinksDialog.vue';
 import RecoverListDialog from '@/components/dialogs/RecoverListDialog.vue';
+import CompareLocalDialog from '@/components/dialogs/CompareLocalDialog.vue';
 import type { RecoverCandidate } from '@/utils/recover';
 
 const files = useFilesStore();
@@ -63,6 +64,7 @@ const batchPaths = ref<Record<string, string>>({});
 /** 按清单找回：跳过扩展名/屏蔽词筛选直接进入批量发送列表 */
 const batchAutoReady = ref(false);
 const showRecover = ref(false);
+const showCompare = ref(false);
 const showExport = ref(false);
 const exportFiles = ref<PikPakFile[]>([]);
 const renameTarget = ref<PikPakFile | null>(null);
@@ -137,7 +139,7 @@ const keydownHandler = makeKeydownHandler({
   },
   trash: () => confirmTrash(files.selectedItems),
   dialogsOpen: () =>
-    showPreview.value || showDownload.value || showBatch.value || showCreate.value || showRename.value || showPicker.value || showRecover.value,
+    showPreview.value || showDownload.value || showBatch.value || showCreate.value || showRename.value || showPicker.value || showRecover.value || showCompare.value,
 });
 
 onMounted(() => {
@@ -264,6 +266,11 @@ function isCurrentCrumb(index: number) {
           title="粘贴 MoDL 导出的未完成文件清单，自动遍历网盘匹配文件并重新获取下载链接"
           @click="showRecover = true"
         >按清单找回</n-button>
+        <n-button
+          size="small"
+          title="粘贴 MoDL 导出的本机文件清单，扫描网盘对比差距：自动映射尾部 LTX，列出网盘有但本机没有的文件并直接发送"
+          @click="showCompare = true"
+        >对比本机文件</n-button>
         <n-button size="small" @click="showOffline = true">离线下载</n-button>
         <n-button quaternary circle size="small" :disabled="files.loading" aria-label="刷新" @click="files.refresh()">
           <template #icon><n-icon :class="{ spin: files.loading }"><refresh-outline /></n-icon></template>
@@ -408,6 +415,13 @@ function isCurrentCrumb(index: number) {
     :current-folder-id="files.current.id"
     :current-folder-path="currentFolderPath"
     @update:show="showRecover = $event"
+    @send="onRecoverSend"
+  />
+  <compare-local-dialog
+    :show="showCompare"
+    :current-folder-id="files.current.id"
+    :current-folder-path="currentFolderPath"
+    @update:show="showCompare = $event"
     @send="onRecoverSend"
   />
   <export-hash-dialog v-model:show="showExport" :files="exportFiles" />
@@ -599,6 +613,8 @@ function isCurrentCrumb(index: number) {
 
   .head-actions {
     margin-left: auto;
+    flex-wrap: wrap;
+    justify-content: flex-end;
   }
 }
 
