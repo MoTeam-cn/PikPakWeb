@@ -16,6 +16,7 @@
     "skipLibCheck": true,
     "noEmit": true,
     "allowJs": true,
+    "allowImportingTsExtensions": true,
     "isolatedModules": true,
     "resolveJsonModule": true,
     "esModuleInterop": true,

@@ -31,6 +31,8 @@ import ExportHashDialog from '@/components/dialogs/ExportHashDialog.vue';
 import PreviewDialog from '@/components/preview/PreviewDialog.vue';
 import DownloadDialog from '@/components/dialogs/DownloadDialog.vue';
 import BatchLinksDialog from '@/components/dialogs/BatchLinksDialog.vue';
+import RecoverListDialog from '@/components/dialogs/RecoverListDialog.vue';
+import type { RecoverCandidate } from '@/utils/recover';
 
 const files = useFilesStore();
 const session = useSessionStore();
@@ -56,6 +58,11 @@ const showDownload = ref(false);
 const downloadFiles = ref<PikPakFile[]>([]);
 const showBatch = ref(false);
 const batchFiles = ref<PikPakFile[]>([]);
+/** 按清单找回时，文件 id → PikPak 内路径（保留目录结构要用）；普通选择发送时为空 */
+const batchPaths = ref<Record<string, string>>({});
+/** 按清单找回：跳过扩展名/屏蔽词筛选直接进入批量发送列表 */
+const batchAutoReady = ref(false);
+const showRecover = ref(false);
 const showExport = ref(false);
 const exportFiles = ref<PikPakFile[]>([]);
 const renameTarget = ref<PikPakFile | null>(null);
@@ -70,6 +77,7 @@ const { enterFolder, openPreview, downloadFile, requestDownload, openSelected, d
     showDownload,
   });
 
+const currentFolderPath = computed(() => files.stack.slice(1).map((crumb) => crumb.name).join('/'));
 const hasSelection = computed(() => files.selected.length > 0);
 const oneSelected = computed(() => files.selected.length === 1);
 /** 秒传只对文件有意义，文件夹不参与导出 */
@@ -129,7 +137,7 @@ const keydownHandler = makeKeydownHandler({
   },
   trash: () => confirmTrash(files.selectedItems),
   dialogsOpen: () =>
-    showPreview.value || showDownload.value || showBatch.value || showCreate.value || showRename.value || showPicker.value,
+    showPreview.value || showDownload.value || showBatch.value || showCreate.value || showRename.value || showPicker.value || showRecover.value,
 });
 
 onMounted(() => {
@@ -189,13 +197,31 @@ function exportSelected() {
 function openBatchLinks() {
   if (!files.selectedItems.length) return;
   batchFiles.value = files.selectedItems.slice();
+  batchPaths.value = {};
+  batchAutoReady.value = false;
   showBatch.value = true;
 }
 
 /** 单个文件 / 文件夹的「更多 / 右键 → 获取链接 / 发送…」入口 */
 function openBatchForFile(file: PikPakFile) {
   batchFiles.value = [file];
+  batchPaths.value = {};
+  batchAutoReady.value = false;
   showBatch.value = true;
+}
+
+/** 「按清单找回」拿到匹配结果：跳过筛选，直接进入批量发送列表 */
+function onRecoverSend(candidates: RecoverCandidate[]) {
+  if (!candidates.length) return;
+  batchFiles.value = candidates.map((candidate) => candidate.file);
+  batchPaths.value = Object.fromEntries(candidates.map((candidate) => [candidate.file.id, candidate.path]));
+  batchAutoReady.value = true;
+  showBatch.value = true;
+}
+
+function onBatchShow(value: boolean) {
+  showBatch.value = value;
+  if (!value) batchAutoReady.value = false;
 }
 
 const renameSelected = () => {
@@ -233,6 +259,11 @@ function isCurrentCrumb(index: number) {
         <span class="head-divider" />
         <n-button type="primary" size="small" @click="showCreate = true">新建文件夹</n-button>
         <n-button size="small" @click="showHash = true">秒传导入</n-button>
+        <n-button
+          size="small"
+          title="粘贴 MoDL 导出的未完成文件清单，自动遍历网盘匹配文件并重新获取下载链接"
+          @click="showRecover = true"
+        >按清单找回</n-button>
         <n-button size="small" @click="showOffline = true">离线下载</n-button>
         <n-button quaternary circle size="small" :disabled="files.loading" aria-label="刷新" @click="files.refresh()">
           <template #icon><n-icon :class="{ spin: files.loading }"><refresh-outline /></n-icon></template>
@@ -365,7 +396,20 @@ function isCurrentCrumb(index: number) {
     @download="requestDownload(previewFile ? [previewFile] : [])"
   />
   <download-dialog v-model:show="showDownload" :files="downloadFiles" />
-  <batch-links-dialog v-model:show="showBatch" :files="batchFiles" />
+  <batch-links-dialog
+    :show="showBatch"
+    :files="batchFiles"
+    :paths="batchPaths"
+    :auto-ready="batchAutoReady"
+    @update:show="onBatchShow"
+  />
+  <recover-list-dialog
+    :show="showRecover"
+    :current-folder-id="files.current.id"
+    :current-folder-path="currentFolderPath"
+    @update:show="showRecover = $event"
+    @send="onRecoverSend"
+  />
   <export-hash-dialog v-model:show="showExport" :files="exportFiles" />
 </template>
 

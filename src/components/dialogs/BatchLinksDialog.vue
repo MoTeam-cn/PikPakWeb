@@ -43,7 +43,14 @@ import { stripLtxSuffix, stripLtxSuffixFromPath } from '@/utils/filename-clean';
  *    - 关：直接发送，不等空槽位，把当前待发送条目逐个取最新直链后全部交给下载器，由下载器自己排队；
  * 3) 复制链接 / 导出 IDM 列表时才批量解析直链；结果可导出 .txt，也可发送给 Gopeed / aria2 / Motrix。
  */
-const props = defineProps<{ show: boolean; files: PikPakFile[] }>();
+const props = defineProps<{
+  show: boolean;
+  files: PikPakFile[];
+  /** 按清单找回：文件 id → PikPak 内路径，用于「保留目录结构」时还原子目录 */
+  paths?: Record<string, string>;
+  /** 按清单找回：匹配结果已确认，跳过扩展名 / 屏蔽词筛选直接进入发送列表 */
+  autoReady?: boolean;
+}>();
 const emit = defineEmits<{ (event: 'update:show', value: boolean): void }>();
 
 const router = useRouter();
@@ -300,7 +307,7 @@ async function scanSelection(seq: number): Promise<BatchEntry[]> {
   const pending: Array<{ file: PikPakFile; path: string }> = [];
   for (const file of props.files) {
     if (isFolder(file)) pending.push({ file, path: file.name });
-    else files.push(makeEntry(file, file.name));
+    else files.push(makeEntry(file, props.paths?.[file.id] || file.name));
   }
   let folderCount = 0;
 
@@ -518,11 +525,13 @@ async function start() {
       return;
     }
     resetExtFilter();
+    // 按清单找回时已由找回对话框确认过文件清单，跳过筛选直接发送。
     // 单个文件没有必要先选扩展名；文件夹 / 多选先展示筛选步骤。
     if (
-      scanned.length === 1 &&
-      !props.files.some((file) => isFolder(file)) &&
-      !blockedNameIdSet.value.has(scanned[0].id)
+      props.autoReady ||
+      (scanned.length === 1 &&
+        !props.files.some((file) => isFolder(file)) &&
+        !blockedNameIdSet.value.has(scanned[0].id))
     ) {
       prepareEntries(scanned.slice());
       stage.value = 'ready';
