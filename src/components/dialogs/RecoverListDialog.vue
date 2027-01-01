@@ -39,6 +39,7 @@ const error = ref('');
 const progress = ref<RecoverScanProgress>({ foldersScanned: 0, filesScanned: 0, matchedEntries: 0 });
 const result = ref<RecoverScanResult | null>(null);
 const selectedIds = ref<string[]>([]);
+const clipboardBusy = ref(false);
 
 let runSeq = 0;
 let cancelled = false;
@@ -160,6 +161,34 @@ async function startScan(): Promise<void> {
   }
 }
 
+/** 一键读取剪贴板里的 MoDL 失败文件清单，识别到文件名后直接开始扫描。 */
+async function pasteFromClipboard(): Promise<void> {
+  if (phase.value !== 'input' || clipboardBusy.value) return;
+  error.value = '';
+  if (typeof navigator === 'undefined' || !navigator.clipboard || typeof navigator.clipboard.readText !== 'function') {
+    error.value = '当前浏览器无法读取剪贴板，请直接点输入框后按 Ctrl+V 粘贴';
+    return;
+  }
+  clipboardBusy.value = true;
+  try {
+    const raw = await navigator.clipboard.readText();
+    if (!raw.trim()) {
+      error.value = '剪贴板里没有文本；请先在 MoDL 失败页点「导出失败文件」';
+      return;
+    }
+    text.value = raw;
+    if (!parsed.value.entries.length) {
+      error.value = '剪贴板中的内容没有可识别的文件名，请确认复制的是 MoDL 导出的失败文件清单';
+      return;
+    }
+    await startScan();
+  } catch {
+    error.value = '无法读取剪贴板（浏览器可能未授权），请直接点输入框后按 Ctrl+V 粘贴';
+  } finally {
+    clipboardBusy.value = false;
+  }
+}
+
 function confirmSend(): void {
   const picks = selectedCandidates.value;
   if (!picks.length) return;
@@ -197,7 +226,7 @@ watch(
     <template #header>
       <div class="rc-head">
         <span class="rc-head-title">按清单找回</span>
-        <span class="rc-head-sub">粘贴 MoDL 未完成清单 → 自动匹配网盘文件 → 重新获取链接并发送</span>
+        <span class="rc-head-sub">从剪贴板一键粘贴 MoDL 失败文件清单 → 自动匹配网盘文件 → 确认后重新获取链接并发送</span>
       </div>
     </template>
 
@@ -205,8 +234,8 @@ watch(
       <!-- 1. 粘贴清单 -->
       <template v-if="phase === 'input'">
         <p class="rc-hint">
-          把 MoDL「导出未完成清单」得到的整段文字粘贴到这里（每行一个文件路径，或带 name / path / size 的 JSON 行）。
-          会按文件名匹配网盘中的文件；清单里的路径和大小用于同名多份时选出最可能的那一个。
+          在 MoDL 失败页点「导出失败文件」后，直接点下方「从剪贴板粘贴并查找」即可（也可点输入框按 Ctrl+V 手动粘贴）。
+          支持 MoDL 导出的 JSON 行、每行一个文件路径或文件名；会按文件名匹配网盘中的文件，清单里的路径和大小用于同名多份时选出最可能的那一个。
         </p>
         <n-input
           v-model:value="text"
@@ -323,8 +352,11 @@ watch(
       <div class="rc-footer">
         <template v-if="phase === 'input'">
           <n-button size="small" @click="close">取消</n-button>
-          <n-button size="small" type="primary" :disabled="!canStart" @click="startScan">
+          <n-button size="small" :disabled="!canStart" @click="startScan">
             开始查找匹配文件{{ parsed.entries.length ? '（' + parsed.entries.length + '）' : '' }}
+          </n-button>
+          <n-button size="small" type="primary" :loading="clipboardBusy" @click="pasteFromClipboard">
+            从剪贴板粘贴并查找
           </n-button>
         </template>
         <template v-else-if="phase === 'scanning'">
